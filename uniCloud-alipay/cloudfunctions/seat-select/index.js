@@ -97,6 +97,8 @@ async function fetchAreas(concertId) {
 			sort: Number(item.sort) || 0,
 			gridX: Number(item.gridX) || 0,
 			gridY: Number(item.gridY) || 0,
+			// 排号递增方向：1=向下 2=向上 3=向右（竖排） 4=向左（竖排），只影响渲染轴向
+			rowDir: [1, 2, 3, 4].indexOf(Number(item.rowDir)) >= 0 ? Number(item.rowDir) : 1,
 			isStage,
 			stageW: Number(item.stageW) || (isStage ? cols : 0),
 			stageH: Number(item.stageH) || (isStage ? rows : 0),
@@ -117,8 +119,10 @@ function computeCanvas(areas) {
 	let canvasW = 0;
 	let canvasH = 0;
 	(areas || []).forEach(area => {
-		const w = area.isStage ? (Number(area.stageW) || 0) : (Number(area.cols) || 0);
-		const h = area.isStage ? (Number(area.stageH) || 0) : (Number(area.rows) || 0);
+		// 竖排分区（rowDir=3/4）显示宽高转置，与 concert-admin 保持一致
+		const vertical = Number(area.rowDir) >= 3;
+		const w = area.isStage ? (Number(area.stageW) || 0) : (vertical ? (Number(area.rows) || 0) : (Number(area.cols) || 0));
+		const h = area.isStage ? (Number(area.stageH) || 0) : (vertical ? (Number(area.cols) || 0) : (Number(area.rows) || 0));
 		canvasW = Math.max(canvasW, (Number(area.gridX) || 0) + w);
 		canvasH = Math.max(canvasH, (Number(area.gridY) || 0) + h);
 	});

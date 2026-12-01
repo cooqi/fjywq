@@ -164,20 +164,20 @@
 						</view>
 
 						<block v-if="!area.isStage">
-							<!-- 列号 -->
+							<!-- 顶部轴标签（横排：列号；竖排：排号） -->
 							<view
 								class="axis-tag col"
-								v-for="(cl, ci) in area.colLabelList"
-								:key="'c' + ci"
-								:style="{ left: (area.gutLeft + ci * cell) + 'rpx', top: area.titleH + 'rpx', width: cell + 'rpx', height: area.axisH + 'rpx', fontSize: axisFont + 'rpx', lineHeight: area.axisH + 'rpx' }"
-							>{{cl}}</view>
-							<!-- 排号 -->
+								v-for="(t, ti) in area.topAxisTags"
+								:key="'c' + ti"
+								:style="{ left: (area.gutLeft + ti * cell) + 'rpx', top: area.titleH + 'rpx', width: cell + 'rpx', height: area.axisH + 'rpx', fontSize: axisFont + 'rpx', lineHeight: area.axisH + 'rpx' }"
+							>{{t}}</view>
+							<!-- 左侧轴标签（横排：排号；竖排：列号） -->
 							<view
 								class="axis-tag row"
-								v-for="(rl, ri) in area.rowLabelList"
-								:key="'r' + ri"
-								:style="{ left: 0, top: (area.gutTop + ri * cell) + 'rpx', width: area.gutLeft + 'rpx', height: cell + 'rpx', fontSize: axisFont + 'rpx', lineHeight: cell + 'rpx' }"
-							>{{rl}}</view>
+								v-for="(t, ti) in area.leftAxisTags"
+								:key="'r' + ti"
+								:style="{ left: 0, top: (area.gutTop + ti * cell) + 'rpx', width: area.gutLeft + 'rpx', height: cell + 'rpx', fontSize: axisFont + 'rpx', lineHeight: cell + 'rpx' }"
+							>{{t}}</view>
 							<!-- 座位 -->
 							<view
 								v-for="seat in area.seats"
@@ -403,8 +403,9 @@
 				let w = 0
 				let h = 0
 				this.areas.forEach(a => {
-					const cw = a.isStage ? (Number(a.stageW) || 0) : (Number(a.cols) || 0)
-					const ch = a.isStage ? (Number(a.stageH) || 0) : (Number(a.rows) || 0)
+					const vertical = !a.isStage && this.dirOf(a) >= 3
+					const cw = a.isStage ? (Number(a.stageW) || 0) : (vertical ? (Number(a.rows) || 0) : (Number(a.cols) || 0))
+					const ch = a.isStage ? (Number(a.stageH) || 0) : (vertical ? (Number(a.cols) || 0) : (Number(a.rows) || 0))
 					w = Math.max(w, (Number(a.gridX) || 0) + cw)
 					h = Math.max(h, (Number(a.gridY) || 0) + ch)
 				})
@@ -535,6 +536,10 @@
 					const isStage = !!area.isStage
 					const rows = Number(area.rows) || 0
 					const cols = Number(area.cols) || 0
+					// 排向与显示占格（竖排时宽高转置）
+					const dir = this.dirOf(area)
+					const dw = isStage ? 0 : (dir >= 3 ? rows : cols)
+					const dh = isStage ? 0 : (dir >= 3 ? cols : rows)
 					// 可选容量 = 行列总数 - 无效座位（与云函数 totalCapacity 同口径）
 					const invCount = Array.isArray(area.invalidSeats) ? area.invalidSeats.length : 0
 					const block = {
@@ -546,6 +551,7 @@
 						isStage,
 						rows,
 						cols,
+						rowDir: dir,
 						cap: Math.max(rows * cols - invCount, 0),
 						selected: area.selected || 0,
 						showGutter: showLabel,
@@ -555,10 +561,12 @@
 						axisH,
 						left: CANVAS_PAD + (Number(area.gridX) || 0) * cell,
 						top: CANVAS_PAD + (Number(area.gridY) || 0) * cell,
-						width: isStage ? (Number(area.stageW) || 0) * cell - GAP_BASE : gutLeft + cols * cell,
-						height: isStage ? (Number(area.stageH) || 0) * cell - GAP_BASE : gutTop + rows * cell,
+						width: isStage ? (Number(area.stageW) || 0) * cell - GAP_BASE : gutLeft + dw * cell,
+						height: isStage ? (Number(area.stageH) || 0) * cell - GAP_BASE : gutTop + dh * cell,
 						rowLabelList: [],
 						colLabelList: [],
+						topAxisTags: [],
+						leftAxisTags: [],
 						seats: [],
 						notes: []
 					}
@@ -566,11 +574,24 @@
 
 					block.rowLabelList = Array.from({ length: rows }, (v, i) => this.rowLabelOf(area, i + 1))
 					block.colLabelList = Array.from({ length: cols }, (v, i) => this.colLabelOf(area, i + 1))
+					// 顶部轴标签（横向格）：横排显列号，竖排显排号（dir=4 倒序）
+					block.topAxisTags = Array.from({ length: dw }, (v, i) => {
+						if (dir === 3) return this.rowLabelOf(area, i + 1)
+						if (dir === 4) return this.rowLabelOf(area, rows - i)
+						return this.colLabelOf(area, i + 1)
+					})
+					// 左侧轴标签（纵向格）：竖排显列号，横排显排号（dir=2 倒序）
+					block.leftAxisTags = Array.from({ length: dh }, (v, i) => {
+						if (dir === 2) return this.rowLabelOf(area, rows - i)
+						if (dir >= 3) return this.colLabelOf(area, i + 1)
+						return this.rowLabelOf(area, i + 1)
+					})
 
 					const seats = []
 					for (let r = 1; r <= rows; r++) {
 						for (let c = 1; c <= cols; c++) {
 							const key = `${area._id}-${r}-${c}`
+							const xy = this.seatGridXY(area, r, c)
 							const mine = this.mySeatSet[key]
 							const taken = this.takenSet[key]
 							let state = 'avail'
@@ -623,8 +644,8 @@
 								dim: tagFilterOn && !match,
 								price: area.price,
 								label: this.buildLabel(area, r, c),
-								left: gutLeft + (c - 1) * cell,
-								top: gutTop + (r - 1) * cell,
+								left: gutLeft + xy.gx * cell,
+								top: gutTop + xy.gy * cell,
 								size: size,
 								font,
 								// 只有可选座位显示编号，状态座位用颜色区分
@@ -852,13 +873,39 @@
 				const area = this.areas[it.areaIndex]
 				if (!area) return
 				if (this.scale < MIN_TAP_SCALE) this.focusArea(it.areaIndex, MIN_TAP_SCALE)
-				const x = CANVAS_PAD + (Number(area.gridX) || 0) * CELL_BASE + this.gutLeft + (it.col - 1) * CELL_BASE + CELL_BASE / 2
-				const y = CANVAS_PAD + (Number(area.gridY) || 0) * CELL_BASE + this.gutTop + (it.row - 1) * CELL_BASE + CELL_BASE / 2
+				const xy = this.seatGridXY(area, it.row, it.col)
+				const x = CANVAS_PAD + (Number(area.gridX) || 0) * CELL_BASE + this.gutLeft + xy.gx * CELL_BASE + CELL_BASE / 2
+				const y = CANVAS_PAD + (Number(area.gridY) || 0) * CELL_BASE + this.gutTop + xy.gy * CELL_BASE + CELL_BASE / 2
 				this.centerPoint(x, y)
 				this.highlightKey = it.key
 				if (this.hlTimer) clearTimeout(this.hlTimer)
 				this.hlTimer = setTimeout(() => { this.highlightKey = '' }, 2600)
 			},
+			// ===== rowDir 排向坐标换算（与 seat-config 保持一致）=====
+			// 归一化排向：1=向下 2=向上 3=向右(竖排) 4=向左(竖排)
+			dirOf(area) {
+				const d = Number(area && area.rowDir)
+				return [1, 2, 3, 4].indexOf(d) >= 0 ? d : 1
+			},
+			// 显示横向占格数（横排=列数，竖排=排数）
+			displayDW(area) {
+				return this.dirOf(area) >= 3 ? (Number(area.rows) || 0) : (Number(area.cols) || 0)
+			},
+			// 显示纵向占格数（横排=排数，竖排=列数）
+			displayDH(area) {
+				return this.dirOf(area) >= 3 ? (Number(area.cols) || 0) : (Number(area.rows) || 0)
+			},
+			// (r,c) → 显示格 0 基索引（gx 横、gy 纵）
+			seatGridXY(area, r, c) {
+				const rows = Number(area.rows) || 0
+				switch (this.dirOf(area)) {
+					case 2: return { gx: c - 1, gy: rows - r }
+					case 3: return { gx: r - 1, gy: c - 1 }
+					case 4: return { gx: rows - r, gy: c - 1 }
+					default: return { gx: c - 1, gy: r - 1 }
+				}
+			},
+
 			// ===== 编号展示：优先用分区自定义编号数组 =====
 			rowLabelOf(area, row) {
 				const arr = area.rowLabels || []
@@ -979,11 +1026,11 @@
 				const area = this.areas[idx]
 				if (!area) return
 				this.focusIndex = idx
-				// 预留左侧排号轴与顶部区名/列号占的格数
-				const cols = area.isStage ? (Number(area.stageW) || 1) : ((Number(area.cols) || 1) + 1.5)
-				const rows = area.isStage ? (Number(area.stageH) || 1) : ((Number(area.rows) || 1) + 2.5)
-				const fitW = 750 / (cols * CELL_BASE)
-				const fitH = this.viewHRpx() / (rows * CELL_BASE)
+				// 预留左侧排号轴与顶部区名/列号占的格数（按显示宽高，竖排已转置）
+				const dw = area.isStage ? (Number(area.stageW) || 1) : (this.displayDW(area) + 1.5)
+				const dh = area.isStage ? (Number(area.stageH) || 1) : (this.displayDH(area) + 2.5)
+				const fitW = 750 / (dw * CELL_BASE)
+				const fitH = this.viewHRpx() / (dh * CELL_BASE)
 				const fit = Math.min(fitW, fitH)
 				// 100% 能装下就放大到 100%–200%；装不下就整区适配，但不低于 minScale（默认 0.8，再小字就看不清了）
 				const floor = Number(minScale) > 0 ? Number(minScale) : 0.8
@@ -1272,8 +1319,9 @@
 				}
 				// 放大后把被点的座位挪到视线中央，方便再点一次
 				const area = this.areas[idx] || {}
-				const x = CANVAS_PAD + (Number(area.gridX) || 0) * CELL_BASE + this.gutLeft + (seat.col - 1) * CELL_BASE + CELL_BASE / 2
-				const y = CANVAS_PAD + (Number(area.gridY) || 0) * CELL_BASE + this.gutTop + (seat.row - 1) * CELL_BASE + CELL_BASE / 2
+				const xy = this.seatGridXY(area, seat.row, seat.col)
+				const x = CANVAS_PAD + (Number(area.gridX) || 0) * CELL_BASE + this.gutLeft + xy.gx * CELL_BASE + CELL_BASE / 2
+				const y = CANVAS_PAD + (Number(area.gridY) || 0) * CELL_BASE + this.gutTop + xy.gy * CELL_BASE + CELL_BASE / 2
 				this.centerPoint(x, y)
 				uni.showToast({ title: '已放大至 100%，请再点一次该座位', icon: 'none' })
 				return false

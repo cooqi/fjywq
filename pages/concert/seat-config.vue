@@ -89,7 +89,7 @@
 								@click="selectArea(item.index)"
 							>
 								<text class="lb-name">{{item.name}}</text>
-								<text class="lb-sub" v-if="!item.isStage">{{item.rows}}排×{{item.cols}}列</text>
+								<text class="lb-sub" v-if="!item.isStage">{{item.rows}}排×{{item.cols}}列{{ rowDirShort(item.rowDir) }}</text>
 								<text class="lb-sub" v-else>舞台 {{item.stageW}}×{{item.stageH}}</text>
 								<text class="lb-pos" v-if="selectedIndex === item.index">X{{item.gridX}} Y{{item.gridY}}</text>
 							</view>
@@ -145,6 +145,20 @@
 								<view class="area-field">
 									<text class="af-label">票价</text>
 									<input class="af-input" type="digit" v-model="area.price" placeholder="0" />
+								</view>
+							</view>
+							<view class="area-row">
+								<view class="area-field grow">
+									<text class="af-label">排向</text>
+									<picker class="af-picker" @change="onRowDirChange(idx, $event)" :value="(area.rowDir || 1) - 1" :range="rowDirNames">
+										<view class="af-picker-val">{{ rowDirNames[(area.rowDir || 1) - 1] }}</view>
+									</picker>
+								</view>
+								<view class="area-field total-seats">
+									<text class="af-inv-note" v-if="area.rowDir === 2">第1排在区块底行（靠舞台）</text>
+									<text class="af-inv-note" v-else-if="area.rowDir === 3">竖排：第1排在左缘（右侧看台）</text>
+									<text class="af-inv-note" v-else-if="area.rowDir === 4">竖排：第1排在右缘（左侧看台）</text>
+									<text class="af-inv-note" v-else>横排：第1排在顶行</text>
 								</view>
 							</view>
 							<view class="area-row">
@@ -307,8 +321,8 @@
 						<scroll-view class="tag-seat-scroll" v-else-if="invArea" :scroll-x="!invPaintMode" :scroll-y="!invPaintMode">
 							<view class="ts-canvas inv-grid" id="inv-grid" :style="{ width: invGridW + 'rpx', height: invGridH + 'rpx' }" @touchstart="onInvTouchStart" @touchmove="onInvTouchMove" @touchend="onInvTouchEnd" @touchcancel="onInvTouchEnd" @mousedown="onInvMouseDown" @mousemove="onInvMouseMove" @mouseup="onInvMouseUp" @mouseleave="onInvMouseUp">
 								<view class="ts-corner" :style="{ width: tagAxisW + 'rpx', height: tagAxisH + 'rpx' }"></view>
-								<view class="ts-col-label" v-for="c in invArea.cols" :key="'ic' + c" :style="{ left: (tagAxisW + (c - 1) * tagCell) + 'rpx', width: tagCell + 'rpx', height: tagAxisH + 'rpx', lineHeight: tagAxisH + 'rpx' }">{{ tagColLabel(c, invArea) }}</view>
-								<view class="ts-row-label" v-for="r in invArea.rows" :key="'ir' + r" :style="{ top: (tagAxisH + (r - 1) * tagCell) + 'rpx', width: tagAxisW + 'rpx', height: tagCell + 'rpx', lineHeight: tagCell + 'rpx' }">{{ tagRowLabel(r, invArea) }}</view>
+								<view class="ts-col-label" v-for="(t, ti) in axisTopLabels(invArea)" :key="'it' + ti" :style="{ left: (tagAxisW + ti * tagCell) + 'rpx', width: tagCell + 'rpx', height: tagAxisH + 'rpx', lineHeight: tagAxisH + 'rpx' }">{{ t }}</view>
+								<view class="ts-row-label" v-for="(t, ti) in axisLeftLabels(invArea)" :key="'il' + ti" :style="{ top: (tagAxisH + ti * tagCell) + 'rpx', width: tagAxisW + 'rpx', height: tagCell + 'rpx', lineHeight: tagCell + 'rpx' }">{{ t }}</view>
 								<view
 									class="ts-seat"
 									:class="{ invalid: cell.invalid }"
@@ -386,8 +400,8 @@
 							<scroll-view class="tag-seat-scroll" v-else-if="tagArea" scroll-x scroll-y>
 								<view class="ts-canvas" :style="{ width: tagGridW + 'rpx', height: tagGridH + 'rpx' }">
 									<view class="ts-corner" :style="{ width: tagAxisW + 'rpx', height: tagAxisH + 'rpx' }"></view>
-									<view class="ts-col-label" v-for="c in tagArea.cols" :key="'tc' + c" :style="{ left: (tagAxisW + (c - 1) * tagCell) + 'rpx', width: tagCell + 'rpx', height: tagAxisH + 'rpx', lineHeight: tagAxisH + 'rpx' }">{{ tagColLabel(c) }}</view>
-									<view class="ts-row-label" v-for="r in tagArea.rows" :key="'tr' + r" :style="{ top: (tagAxisH + (r - 1) * tagCell) + 'rpx', width: tagAxisW + 'rpx', height: tagCell + 'rpx', lineHeight: tagCell + 'rpx' }">{{ tagRowLabel(r) }}</view>
+									<view class="ts-col-label" v-for="(t, ti) in axisTopLabels(tagArea)" :key="'tc' + ti" :style="{ left: (tagAxisW + ti * tagCell) + 'rpx', width: tagCell + 'rpx', height: tagAxisH + 'rpx', lineHeight: tagAxisH + 'rpx' }">{{ t }}</view>
+									<view class="ts-row-label" v-for="(t, ti) in axisLeftLabels(tagArea)" :key="'tr' + ti" :style="{ top: (tagAxisH + ti * tagCell) + 'rpx', width: tagAxisW + 'rpx', height: tagCell + 'rpx', lineHeight: tagCell + 'rpx' }">{{ t }}</view>
 									<view
 										class="ts-seat"
 										:class="{ on: cell.on, tagged: cell.tagged }"
@@ -511,6 +525,8 @@
 				seatLoadedSelections: false,
 				showSelections: false,
 				rowLabelTypes: ['数字', '字母'],
+				// 排号递增方向（rowDir）：1=向下(横排,第1排顶行) 2=向上(横排,第1排底行) 3=向右(竖排,第1排左缘) 4=向左(竖排,第1排右缘)
+				rowDirNames: ['向下（横排）', '向上（横排）', '向右（竖排）', '向左（竖排）'],
 				labelTypes: ['number', 'letter', 'chinese', 'custom'],
 				labelTypeNames: ['数字', '字母', '中文', '自定义'],
 				labelKinds: [{ key: 'row', title: '排号设置' }, { key: 'col', title: '列号设置' }],
@@ -536,13 +552,16 @@
 			cellSize() {
 				return PREVIEW_CELL * this.previewScale
 			},
-			// 每个分区在画布上占多少格
+			// 每个分区在画布上占多少格（竖排 rowDir=3/4 时显示宽高转置：宽=排数、高=列数）
 			blockExtent() {
 				return this.seatAreas.map(a => {
 					const isStage = !!a.isStage
+					const vertical = this.dirOf(a) >= 3
+					const rows = parseInt(a.rows) || 0
+					const cols = parseInt(a.cols) || 0
 					return {
-						cols: isStage ? (Number(a.stageW) || 0) : (parseInt(a.cols) || 0),
-						rows: isStage ? (Number(a.stageH) || 0) : (parseInt(a.rows) || 0)
+						cols: isStage ? (Number(a.stageW) || 0) : (vertical ? rows : cols),
+						rows: isStage ? (Number(a.stageH) || 0) : (vertical ? cols : rows)
 					}
 				})
 			},
@@ -612,6 +631,7 @@
 					rows: Math.min(Math.max(parseInt(area.rows) || 0, 0), 100),
 					cols: Math.min(Math.max(parseInt(area.cols) || 0, 0), 100),
 					rowLabelType: Number(area.rowLabelType) || 1,
+					rowDir: this.dirOf(area),
 					rowLabels: area.rowLabels || [],
 					colLabels: area.colLabels || [],
 					seatTags: Array.isArray(area.seatTags) ? area.seatTags : []
@@ -652,6 +672,7 @@
 					rows: Math.min(Math.max(parseInt(area.rows) || 0, 0), 100),
 					cols: Math.min(Math.max(parseInt(area.cols) || 0, 0), 100),
 					rowLabelType: Number(area.rowLabelType) || 1,
+					rowDir: this.dirOf(area),
 					rowLabels: area.rowLabels || [],
 					colLabels: area.colLabels || [],
 					invalidSeats: Array.isArray(area.invalidSeats) ? area.invalidSeats : []
@@ -661,10 +682,10 @@
 				return this.invArea ? this.invArea.invalidSeats.length : 0
 			},
 			invGridW() {
-				return this.invArea ? this.tagAxisW + this.invArea.cols * this.tagCell + 4 : 0
+				return this.invArea ? this.tagAxisW + this.gridDW(this.invArea) * this.tagCell + 4 : 0
 			},
 			invGridH() {
-				return this.invArea ? this.tagAxisH + this.invArea.rows * this.tagCell + 4 : 0
+				return this.invArea ? this.tagAxisH + this.gridDH(this.invArea) * this.tagCell + 4 : 0
 			},
 			// 无效座位网格单元格：点座直接切换无效态，无效座显示 ✕
 			invSeatCells() {
@@ -676,12 +697,13 @@
 				for (let r = 1; r <= area.rows; r++) {
 					for (let c = 1; c <= area.cols; c++) {
 						const key = r + '-' + c
+						const xy = this.seatGridXY(area, r, c)
 						cells.push({
 							key,
 							row: r,
 							col: c,
-							left: this.tagAxisW + (c - 1) * this.tagCell,
-							top: this.tagAxisH + (r - 1) * this.tagCell,
+							left: this.tagAxisW + xy.gx * this.tagCell,
+							top: this.tagAxisH + xy.gy * this.tagCell,
 							invalid: !!invMap[key]
 						})
 						if (cells.length >= TAG_SEAT_LIMIT) return cells
@@ -695,10 +717,10 @@
 				return count
 			},
 			tagGridW() {
-				return this.tagArea ? this.tagAxisW + this.tagArea.cols * this.tagCell + 4 : 0
+				return this.tagArea ? this.tagAxisW + this.gridDW(this.tagArea) * this.tagCell + 4 : 0
 			},
 			tagGridH() {
-				return this.tagArea ? this.tagAxisH + this.tagArea.rows * this.tagCell + 4 : 0
+				return this.tagArea ? this.tagAxisH + this.gridDH(this.tagArea) * this.tagCell + 4 : 0
 			},
 			// 打标网格座位单元格（含标签圆点样式）
 			tagSeatCells() {
@@ -713,12 +735,13 @@
 					for (let c = 1; c <= area.cols; c++) {
 						const key = r + '-' + c
 						const tags = tagMap[key] || []
+						const xy = this.seatGridXY(area, r, c)
 						cells.push({
 							key,
 							row: r,
 							col: c,
-							left: this.tagAxisW + (c - 1) * this.tagCell,
-							top: this.tagAxisH + (r - 1) * this.tagCell,
+							left: this.tagAxisW + xy.gx * this.tagCell,
+							top: this.tagAxisH + xy.gy * this.tagCell,
 							on: !!this.tagSel[key],
 							tagged: tags.length > 0,
 							dotStyle: this.buildTagDotStyle(tags)
@@ -742,6 +765,7 @@
 						name: a.name || (a.isStage ? '舞台' : `分区${idx + 1}`),
 						rows: parseInt(a.rows) || 0,
 						cols: parseInt(a.cols) || 0,
+						rowDir: this.dirOf(a),
 						stageW: Number(a.stageW) || 0,
 						stageH: Number(a.stageH) || 0,
 						gridX,
@@ -860,6 +884,84 @@
 			tagColorOf(id) {
 				const def = this.seatTagDefs.find(t => t.id === id)
 				return def ? def.color : '#ef6c00'
+			},
+
+			// ===== rowDir 排向坐标换算（横排=排沿纵轴；竖排=排沿横轴）=====
+			// 归一化排向：1~4，非法回退 1
+			dirOf(area) {
+				const d = Number(area && area.rowDir)
+				return [1, 2, 3, 4].indexOf(d) >= 0 ? d : 1
+			},
+			// 网格横向占格数（横排=列数，竖排=排数）
+			gridDW(area) {
+				if (!area) return 0
+				return this.dirOf(area) >= 3 ? (parseInt(area.rows) || 0) : (parseInt(area.cols) || 0)
+			},
+			// 网格纵向占格数（横排=排数，竖排=列数）
+			gridDH(area) {
+				if (!area) return 0
+				return this.dirOf(area) >= 3 ? (parseInt(area.cols) || 0) : (parseInt(area.rows) || 0)
+			},
+			// (r,c) → 显示格 0 基索引（gx 横、gy 纵）
+			seatGridXY(area, r, c) {
+				const rows = parseInt(area.rows) || 0
+				switch (this.dirOf(area)) {
+					case 2: return { gx: c - 1, gy: rows - r }
+					case 3: return { gx: r - 1, gy: c - 1 }
+					case 4: return { gx: rows - r, gy: c - 1 }
+					default: return { gx: c - 1, gy: r - 1 }
+				}
+			},
+			// 显示格 (hi,vi) → 座位 (row,col)，seatGridXY 的逆映射（涂选命中用）
+			gridCellToRC(area, hi, vi) {
+				const rows = parseInt(area.rows) || 0
+				switch (this.dirOf(area)) {
+					case 2: return { row: rows - vi, col: hi + 1 }
+					case 3: return { row: hi + 1, col: vi + 1 }
+					case 4: return { row: rows - hi, col: vi + 1 }
+					default: return { row: vi + 1, col: hi + 1 }
+				}
+			},
+			// 顶部轴标签文本数组（按横向格索引）：竖排显示排号，横排显示列号
+			axisTopLabels(area) {
+				if (!area) return []
+				const dir = this.dirOf(area)
+				const dw = this.gridDW(area)
+				const out = []
+				for (let hi = 0; hi < dw; hi++) {
+					if (dir === 3) out.push(this.tagRowLabel(hi + 1, area))
+					else if (dir === 4) out.push(this.tagRowLabel((parseInt(area.rows) || 0) - hi, area))
+					else out.push(this.tagColLabel(hi + 1, area))
+				}
+				return out
+			},
+			// 左侧轴标签文本数组（按纵向格索引）：竖排显示列号，横排显示排号
+			axisLeftLabels(area) {
+				if (!area) return []
+				const dir = this.dirOf(area)
+				const dh = this.gridDH(area)
+				const out = []
+				for (let vi = 0; vi < dh; vi++) {
+					if (dir === 2) out.push(this.tagRowLabel((parseInt(area.rows) || 0) - vi, area))
+					else if (dir >= 3) out.push(this.tagColLabel(vi + 1, area))
+					else out.push(this.tagRowLabel(vi + 1, area))
+				}
+				return out
+			},
+			// 布局色块排向提示（仅竖排/反向时显示）
+			rowDirShort(dir) {
+				if (dir === 2) return '·第1排在底'
+				if (dir === 3) return '·竖排第1排在左'
+				if (dir === 4) return '·竖排第1排在右'
+				return ''
+			},
+			// 排向切换
+			onRowDirChange(idx, e) {
+				const area = this.seatAreas[idx]
+				if (!area) return
+				area.rowDir = (Number(e.detail.value) || 0) + 1
+				this.dirty = true
+				this.fitCanvas()
 			},
 
 			// 每座最多 3 个圆点：首色实心点 + box-shadow 偏移画额外圆点，避免每座多渲染节点
@@ -1163,10 +1265,11 @@
 				const axisH = uni.upx2px(this.tagAxisH)
 				const cellPx = uni.upx2px(this.tagCell)
 				if (!cellPx) return null
-				const c = Math.floor((x - p.rect.left - axisW) / cellPx) + 1
-				const r = Math.floor((y - p.rect.top - axisH) / cellPx) + 1
-				if (r < 1 || r > area.rows || c < 1 || c > area.cols) return null
-				return { row: r, col: c }
+				// 先算显示格索引（hi 横、vi 纵，0 基），再按 rowDir 反解为座位 (row,col)
+				const hi = Math.floor((x - p.rect.left - axisW) / cellPx)
+				const vi = Math.floor((y - p.rect.top - axisH) / cellPx)
+				if (hi < 0 || vi < 0 || hi >= this.gridDW(area) || vi >= this.gridDH(area)) return null
+				return this.gridCellToRC(area, hi, vi)
 			},
 
 			invPaintStart(e) {
@@ -1318,6 +1421,7 @@
 								name: a.name,
 								rows: a.rows,
 								cols: a.cols,
+								rowDir: a.rowDir,
 								rowLabelType: a.rowLabelType,
 								price: a.price,
 								color: a.color,
@@ -1381,6 +1485,7 @@
 			decorateArea(area) {
 				const rule = area.labelRule || {}
 				area.rowLabelType = Number(area.rowLabelType) || 1
+				area.rowDir = [1, 2, 3, 4].indexOf(Number(area.rowDir)) >= 0 ? Number(area.rowDir) : 1
 				area.gridX = Number(area.gridX) || 0
 				area.gridY = Number(area.gridY) || 0
 				area.stageW = Number(area.stageW) || (area.isStage ? (parseInt(area.cols) || 10) : 0)
@@ -1408,6 +1513,7 @@
 					rows: isStage ? 2 : 10,
 					cols: isStage ? 20 : 20,
 					rowLabelType: 1,
+					rowDir: 1,
 					price: 0,
 					color: isStage ? '#667eea' : colors[idx % colors.length],
 					sort: idx,
@@ -1666,9 +1772,9 @@
 				seatList.forEach(a => {
 					a.gridX = x
 					a.gridY = 0
-					x += (parseInt(a.cols) || 0) + gap
+					x += this.gridDW(a) + gap
 				})
-				const maxRows = seatList.reduce((m, a) => Math.max(m, parseInt(a.rows) || 0), 0)
+				const maxRows = seatList.reduce((m, a) => Math.max(m, this.gridDH(a)), 0)
 				let sx = 0
 				stageList.forEach(a => {
 					a.gridX = sx

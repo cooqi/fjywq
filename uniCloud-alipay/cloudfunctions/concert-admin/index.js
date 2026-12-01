@@ -81,11 +81,13 @@ function rowLabel(area, row) {
 	return String(row);
 }
 
-// 分区在画布上占多少格（舞台区用 stageW/stageH）
+// 分区在画布上占多少格（舞台区用 stageW/stageH；竖排分区 rowDir=3/4 时显示宽高转置）
 function areaExtent(area) {
 	const isStage = !!area.isStage;
-	const w = isStage ? (Number(area.stageW) || 0) : (Number(area.cols) || 0);
-	const h = isStage ? (Number(area.stageH) || 0) : (Number(area.rows) || 0);
+	const rowDir = [1, 2, 3, 4].indexOf(Number(area.rowDir)) >= 0 ? Number(area.rowDir) : 1;
+	const vertical = rowDir >= 3;
+	const w = isStage ? (Number(area.stageW) || 0) : (vertical ? (Number(area.rows) || 0) : (Number(area.cols) || 0));
+	const h = isStage ? (Number(area.stageH) || 0) : (vertical ? (Number(area.cols) || 0) : (Number(area.rows) || 0));
 	
 	return { w, h };
 }
@@ -111,8 +113,8 @@ function findOverlaps(areas) {
 			name: area.name,
 			x1: Number(area.gridX) || 0,
 			y1: Number(area.gridY) || 0,
-			x2: (Number(area.gridX) || 0) + area.cols,
-			y2: (Number(area.gridY) || 0) + area.rows
+			x2: (Number(area.gridX) || 0) + areaExtent(area).w,
+			y2: (Number(area.gridY) || 0) + areaExtent(area).h
 		}));
 	const pairs = [];
 	
@@ -563,6 +565,7 @@ async function getSeatConfig(event) {
 				sort: Number(item.sort) || 0,
 				gridX: Number(item.gridX) || 0,
 				gridY: Number(item.gridY) || 0,
+				rowDir: [1, 2, 3, 4].indexOf(Number(item.rowDir)) >= 0 ? Number(item.rowDir) : 1,
 				isStage,
 				stageW: Number(item.stageW) || (isStage ? cols : 0),
 				stageH: Number(item.stageH) || (isStage ? rows : 0),
@@ -704,6 +707,7 @@ async function saveSeatConfig(event) {
 				sort: Number(item.sort) >= 0 ? Number(item.sort) : i,
 				gridX: normalizeGrid(item.gridX),
 				gridY: normalizeGrid(item.gridY),
+				rowDir: [1, 2, 3, 4].indexOf(Number(item.rowDir)) >= 0 ? Number(item.rowDir) : 1,
 				isStage,
 				stageW,
 				stageH,
@@ -859,6 +863,7 @@ async function saveSeatConfig(event) {
 				sort: item.sort,
 				gridX: item.gridX,
 				gridY: item.gridY,
+				rowDir: item.rowDir,
 				isStage: item.isStage,
 				stageW: item.stageW,
 				stageH: item.stageH,
