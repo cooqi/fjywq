@@ -31,6 +31,12 @@
 						<text class="meta-label">每人可选座位数（0 为不限）</text>
 						<input class="meta-input" type="number" v-model="seatMaxPerUser" placeholder="例如：6" />
 					</view>
+					<!-- 无座模式（音乐节）：座位表照常配置，用户端只按区选票，不见格子与座位号 -->
+					<view class="inv-hide-row">
+						<text class="ih-label">无座模式</text>
+						<switch :checked="noSeatMode" color="#5b21b6" style="transform:scale(0.8)" @change="onNoSeatModeChange" />
+						<text class="ih-tip">开启后用户端不显示座位号与格子，只能选分区，区内自动分配编号（如：A区 12号）；座位表配置方式不变</text>
+					</view>
 				</view>
 
 				
@@ -500,6 +506,8 @@
 				seatColors: { avail: '', selected: '', taken: '', mine: '', invalid: '' },
 				// 无效座位：分区 invalidSeats 稀疏数组 [{row,col}]；hideInvalidSeats 为用户端隐藏开关（存 Concert.hide_invalid_seats）
 				hideInvalidSeats: false,
+				// 无座模式（存 Concert.no_seat_mode）：用户端隐藏格子/座位号，只按区选票
+				noSeatMode: false,
 				invAreaIndex: 0,
 				invLastTap: null,
 				// 滑动涂选态：rect=网格视口坐标（px），intent=本次涂无效/恢复有效，moved=已拖离起点
@@ -1203,6 +1211,12 @@
 				this.dirty = true
 			},
 
+			// 无座模式开关：随保存座位表一并提交（concert-admin saveSeatConfig.noSeatMode）
+			onNoSeatModeChange(e) {
+				this.noSeatMode = !!e.detail.value
+				this.dirty = true
+			},
+
 			// 点座位直接切换无效/有效（区别于打标的两步式操作）
 			toggleInvalidSeat(row, col) {
 				const area = this.invArea
@@ -1456,6 +1470,8 @@
 							this.tagApply = []
 							// 无效座位：隐藏开关回显与面板状态重置
 							this.hideInvalidSeats = d.concert.hide_invalid_seats === true
+							// 无座模式开关回显
+							this.noSeatMode = d.concert.no_seat_mode === true
 							this.invAreaIndex = 0
 							this.invLastTap = null
 							this.invPaintMode = false
@@ -2101,6 +2117,7 @@
 						seatColors: this.seatColors,
 						seatTags: this.seatTagDefs.map(t => ({ id: t.id, name: String(t.name || '').trim(), color: String(t.color || '').trim().toLowerCase() })),
 						hideInvalidSeats: this.hideInvalidSeats,
+						noSeatMode: this.noSeatMode,
 						force,
 						userId: this.userInfo._id
 					},

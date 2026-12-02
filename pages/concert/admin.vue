@@ -37,9 +37,12 @@
 				@click="goDetail(item)"
 			>
 				<view class="item-header">
-					<view class="item-type" :class="getTypeClass(item.type)">{{item.type}}</view>
+					<view class="item-head-left">
+						<view class="item-type" :class="getTypeClass(item.type)">{{item.type}}</view>
+						
+					</view>
 					<view class="item-actions">
-						<view class="action-btn seat" v-if="item.seat_enabled" @click.stop="goSeatSelect(item)">选座</view>
+						<view class="action-btn seat" v-if="item.seat_enabled" @click.stop="goSeatSelect(item)">{{item.no_seat_mode ? '选位' : '选座'}}</view>
 						<view class="action-btn seat-cfg" v-if="canEditCalendar" @click.stop="openSeatConfig(item)">设置座位表</view>
 						<view class="action-btn edit" v-if="canEditCalendar" @click.stop="editConcert(item)">编辑</view>
 						<view class="action-btn delete" v-if="canEditCalendar" @click.stop="deleteConcert(item)">删除</view>
@@ -663,6 +666,23 @@ import imageUpload from '@/components/image-upload/image-upload.vue'
 			margin-bottom: 20rpx;
 			padding-bottom: 16rpx;
 			border-bottom: 1rpx solid #f0f0f0;
+			
+				.item-head-left {
+				display: flex;
+				align-items: center;
+				gap: 12rpx;
+				min-width: 0;
+			}
+			
+			.item-noseat {
+				flex-shrink: 0;
+				padding: 6rpx 16rpx;
+				border-radius: 20rpx;
+				font-size: 22rpx;
+				background: #f3e8ff;
+				color: #5b21b6;
+				font-weight: 500;
+			}
 			
 			.item-type {
 				padding: 8rpx 20rpx;

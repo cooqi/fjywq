@@ -40,11 +40,11 @@
 				<view class="bn-stats">
 					<view class="stat">
 						<text class="st-num">{{totalSelected}}</text>
-						<text class="st-lab">已占座位</text>
+						<text class="st-lab">{{noSeatMode ? '已发票' : '已占座位'}}</text>
 					</view>
 					<view class="stat">
 						<text class="st-num">{{totalCapacity}}</text>
-						<text class="st-lab">总座位</text>
+						<text class="st-lab">{{noSeatMode ? '总名额' : '总座位'}}</text>
 					</view>
 					<view class="stat">
 						<text class="st-num mine">{{mineCount}}</text>
@@ -59,8 +59,8 @@
 				</view>
 			</view>
 
-			<!-- 编辑栏：名称框 + fx + 选中单元格完整内容 -->
-			<view class="fx-bar">
+			<!-- 编辑栏：名称框 + fx + 选中单元格完整内容（无座模式无格子概念，隐藏） -->
+			<view class="fx-bar" v-if="!noSeatMode">
 				<view class="fx-name" :class="{on: !!selected}">{{selRef || '—'}}</view>
 				<text class="fx-icon">fx</text>
 				<scroll-view class="fx-content" scroll-x :show-scrollbar="false">
@@ -97,16 +97,16 @@
 					<view class="lg"><view class="dot mine" :style="{background: seatColorMap.mine}"></view><text>我的</text></view>
 					<view class="lg"><view class="dot hit"></view><text>命中</text></view>
 				</view>
-				<view class="tg-empty" :class="{on: showEmptyNo}" @click="showEmptyNo = !showEmptyNo">
+				<view class="tg-empty" v-if="!noSeatMode" :class="{on: showEmptyNo}" @click="showEmptyNo = !showEmptyNo">
 					<view class="tg-track"><view class="tg-knob"></view></view>
 					<text>空座编号</text>
 				</view>
 			</view>
 
-			<!-- 工作表：行列冻结的 Excel 网格 -->
+			<!-- 工作表：行列冻结的 Excel 网格；无座模式改为按分区列表展示票号 -->
 			<view class="sheet-wrap">
 				<!-- 搜索结果面板：悬浮在表格上方，点「定位」切到对应分区并滚动居中 -->
-				<view class="ss-panel" v-if="searchOpen && keyword.trim()">
+				<view class="ss-panel" v-if="searchOpen && keyword.trim() && !noSeatMode">
 					<view class="ssp-head">
 						<text>匹配到 {{searchResults.length}} 个座位</text>
 						<text class="ssp-close" @click="searchOpen = false">收起</text>
@@ -132,7 +132,29 @@
 						<text class="ssp-empty-sub">试试其他昵称或备注关键词</text>
 					</view>
 				</view>
+				<!-- 无座模式：每区一张票券列表，只展示「区名 N号」匿名票号，不出现行列坐标 -->
+				<scroll-view class="ns-scroll" scroll-y :show-scrollbar="false" v-if="noSeatMode">
+					<view class="ns-group" v-for="g in nsGroups" :key="g.id">
+						<view class="ns-ghead">
+							<view class="ns-dot" :style="{background: g.color}"></view>
+							<text class="ns-name">{{g.name}}</text>
+							<text class="ns-count">{{g.total}}{{keyword.trim() ? ' / 命中 ' + g.list.length : ''}} · 名额 {{g.cap}}</text>
+						</view>
+						<view class="ns-row" v-for="(it, ii) in g.list" :key="g.id + '-' + ii" :class="{mine: it.mine}">
+							<text class="ns-label">{{it.label}}</text>
+							<view class="ns-who">
+								<text class="nsw-main" :class="{none: it.placeholder}">{{it.main}}</text>
+								<text class="nsw-sub" v-if="it.sub">{{it.sub}}</text>
+							</view>
+							<text class="ns-mine" v-if="it.mine">我的</text>
+						</view>
+						<view class="ns-row none" v-if="g.list.length === 0">
+							<text>{{keyword.trim() ? '无命中票券' : '本区暂无票'}}</text>
+						</view>
+					</view>
+				</scroll-view>
 				<scroll-view
+					v-if="!noSeatMode"
 					class="sheet-scroll"
 					scroll-x scroll-y
 					:show-scrollbar="false"
@@ -177,16 +199,16 @@
 						</view>
 					</view>
 				</scroll-view>
-				<view class="sheet-empty" v-if="curArea && curArea.selected === 0">
+				<view class="sheet-empty" v-if="!noSeatMode && curArea && curArea.selected === 0">
 					<text>本区暂无占座</text>
 				</view>
-				<view class="sheet-hint">
+				<view class="sheet-hint" v-if="!noSeatMode">
 					<text>点击单元格看完整信息 · 再点一次可复制该条</text>
 				</view>
 			</view>
 
-			<!-- 工作表标签：每个分区一张表 -->
-			<view class="tabs">
+			<!-- 工作表标签：每个分区一张表（无座模式列表已按区分组，不需要切表） -->
+			<view class="tabs" v-if="!noSeatMode">
 				<scroll-view class="tabs-scroll" scroll-x :show-scrollbar="false">
 					<view class="tabs-inner">
 						<view
@@ -251,7 +273,9 @@
 				locSeq: 0,
 				lastLocate: null,
 				fontScale: 1,
-				showEmptyNo: true
+				showEmptyNo: true,
+				// 无座模式（Concert.no_seat_mode）：名单按分区列表展示匿名票号，不渲染行列网格
+				noSeatMode: false
 			}
 		},
 		onLoad(options) {
@@ -338,6 +362,39 @@
 				})
 				return index
 			},
+			// 无座模式：按分组的票券名单（服务端下发 seatLabel 匿名票号，按分配号升序；关键词只留命中行）
+			nsGroups() {
+				if (!this.noSeatMode) return []
+				const kw = String(this.keyword || '').trim().toLowerCase()
+				return this.seatAreas.map(area => {
+					const cap = Math.max((area.rows || 0) * (area.cols || 0) - (Array.isArray(area.invalidSeats) ? area.invalidSeats.length : 0), 0)
+					let list = this.seats.filter(s => s.areaId === area._id)
+					const total = list.length
+					if (kw) {
+						list = list.filter(s => String(s.nickname || '').toLowerCase().indexOf(kw) >= 0 || String(s.remark || '').toLowerCase().indexOf(kw) >= 0)
+					}
+					list = list.slice().sort((a, b) => ((a.assignNo || 0) - (b.assignNo || 0)) || ((a.createTime || 0) - (b.createTime || 0)))
+					return {
+						id: area._id,
+						name: area.name,
+						color: area.color,
+						cap,
+						total,
+						list: list.map(s => {
+							const nick = String(s.nickname || '').trim()
+							const remark = String(s.remark || '').trim()
+							const realNick = nick && nick !== '微信用户' ? nick : ''
+							return {
+								label: s.seatLabel || area.name || '待分配',
+								main: remark || realNick || '未留备注',
+								sub: remark && realNick ? realNick : '',
+								placeholder: !remark && !realNick,
+								mine: !!s.mine
+							}
+						})
+					}
+				}).filter(g => g.total > 0 || !kw)
+			},
 			// 占座索引：`${areaId}-${row}-${col}` → 记录
 			occMap() {
 				const map = {}
@@ -403,8 +460,9 @@
 					})
 				}))
 			},
-			// 全场搜索：跨分区按昵称/备注匹配，结果按分区→排→号排序，供面板一键定位
+			// 全场搜索：跨分区按昵称/备注匹配，结果按分区→排→号排序，供面板一键定位（无座模式列表内直接过滤，不走定位面板）
 			searchResults() {
+				if (this.noSeatMode) return []
 				const kw = String(this.keyword || '').trim().toLowerCase()
 				if (!kw) return []
 				const out = []
@@ -533,6 +591,7 @@
 				this.seats = d.seats || []
 				this.seatColors = d.seatColors || {}
 				this.seatTags = d.seatTags || []
+				this.noSeatMode = d.noSeatMode === true
 				this.totalSelected = Number(d.totalSelected) || 0
 				this.totalCapacity = Number(d.totalCapacity) || 0
 				// 保留当前分区（若仍存在），否则落到第一张表
@@ -688,13 +747,40 @@
 				})
 			},
 
-			// ===== 复制全场名单（按分区分组，座位号排序） =====
+			// ===== 复制全场名单（按分区分组；无座模式按票号升序，不出现行列坐标） =====
 			copyRoster() {
 				if (this.seats.length === 0) {
-					uni.showToast({ title: '还没有人占座', icon: 'none' })
+					uni.showToast({ title: this.noSeatMode ? '还没有人领票' : '还没有人占座', icon: 'none' })
 					return
 				}
 				const lines = []
+				if (this.noSeatMode) {
+					this.seatAreas.forEach(area => {
+						const list = this.seats
+							.filter(s => s.areaId === area._id)
+							.sort((a, b) => ((a.assignNo || 0) - (b.assignNo || 0)) || ((a.createTime || 0) - (b.createTime || 0)))
+						if (list.length === 0) return
+						const cap = Math.max((area.rows || 0) * (area.cols || 0) - (Array.isArray(area.invalidSeats) ? area.invalidSeats.length : 0), 0)
+						lines.push('【' + area.name + '】已发 ' + list.length + ' / ' + cap)
+						list.forEach(s => {
+							const nick = String(s.nickname || '').trim()
+							const remark = s.remark || ''
+							let who
+							if (!nick || nick === '微信用户') {
+								who = '备注：' + (remark || '未留备注')
+							} else {
+								who = nick + (remark ? '（备注：' + remark + '）' : '')
+							}
+							lines.push((s.seatLabel || area.name) + '：' + who + (s.mine ? '〔我〕' : ''))
+						})
+						lines.push('')
+					})
+					uni.setClipboardData({
+						data: lines.join('\n').trim(),
+						success: () => uni.showToast({ title: '全场领票名单已复制', icon: 'none' })
+					})
+					return
+				}
 				this.seatAreas.forEach(area => {
 					const list = this.seats
 						.filter(s => s.areaId === area._id)
@@ -1452,6 +1538,106 @@ $red: #ef4444;
 	padding: 8rpx 0;
 }
 
+/* ===== 无座模式：按分区的票券列表 ===== */
+.ns-scroll {
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	padding: 8rpx 20rpx;
+	box-sizing: border-box;
+
+	&::-webkit-scrollbar { width: 6rpx; }
+	&::-webkit-scrollbar-thumb { background: #86c7a5; border-radius: 3rpx; }
+}
+.ns-group {
+	margin-bottom: 24rpx;
+}
+.ns-ghead {
+	display: flex;
+	align-items: center;
+	padding: 10rpx 4rpx;
+	border-bottom: 2rpx solid $line;
+	margin-bottom: 4rpx;
+}
+.ns-dot {
+	width: 18rpx;
+	height: 18rpx;
+	border-radius: 50%;
+	margin-right: 12rpx;
+	flex-shrink: 0;
+}
+.ns-name {
+	font-size: 28rpx;
+	font-weight: 700;
+	color: $ink;
+}
+.ns-count {
+	flex: 1;
+	text-align: right;
+	font-size: 22rpx;
+	color: #64748b;
+	font-variant-numeric: tabular-nums;
+}
+.ns-row {
+	display: flex;
+	align-items: center;
+	padding: 14rpx 8rpx;
+	border-bottom: 1rpx solid #eef1f5;
+
+	&.mine {
+		background: #fffbeb;
+		border-radius: 10rpx;
+		border-bottom-color: transparent;
+	}
+	&.none {
+		justify-content: center;
+		color: #b6c2d2;
+		font-size: 22rpx;
+		font-style: italic;
+		padding: 24rpx 0;
+	}
+}
+.ns-label {
+	flex-shrink: 0;
+	width: 220rpx;
+	font-size: 26rpx;
+	font-weight: 700;
+	color: $violet;
+	font-variant-numeric: tabular-nums;
+}
+.ns-who {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+.nsw-main {
+	font-size: 26rpx;
+	color: $ink;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	&.none { color: #0e7490; font-style: italic; font-weight: 400; }
+}
+.nsw-sub {
+	font-size: 22rpx;
+	color: #64748b;
+	margin-top: 2rpx;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ns-mine {
+	flex-shrink: 0;
+	font-size: 20rpx;
+	color: #92400e;
+	background: #fef3c7;
+	border-radius: 16rpx;
+	padding: 2rpx 14rpx;
+	margin-left: 12rpx;
+}
+
 /* ===== 搜索结果面板（悬浮在表格上方，不挤占网格高度） ===== */
 .ss-panel {
 	position: absolute;
@@ -1732,6 +1918,14 @@ $red: #ef4444;
 		&.has-tag { padding-bottom: 17px; }
 	}
 	.sheet-hint { font-size: 10px; padding: 3px 0; }
+	.ns-scroll { padding: 4px 10px; }
+	.ns-name { font-size: 14px; }
+	.ns-count { font-size: 11px; }
+	.ns-row { padding: 6px 4px; }
+	.ns-label { width: 130px; font-size: 12px; }
+	.nsw-main { font-size: 12px; }
+	.nsw-sub { font-size: 10px; }
+	.ns-mine { font-size: 10px; padding: 1px 7px; }
 	.ss-panel {
 		top: 6px; left: 6px; right: 6px; border-radius: 8px;
 

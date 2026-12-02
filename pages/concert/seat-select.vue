@@ -43,9 +43,9 @@
 				</view>
 			</view>
 
-			<!-- 实时统计 + 图例 + 缩放：合并为一行 -->
+			<!-- 实时统计 + 图例 + 缩放：合并为一行；无座模式只留刷新，隐藏格子图例与缩放 -->
 			<view class="stat-bar">
-				<view class="legend">
+				<view class="legend" v-if="!noSeatMode">
 					<view class="lg-item"><view class="lg-box avail" :style="{background: seatColorMap.avail}"></view><text>可选</text></view>
 					<view class="lg-item"><view class="lg-box selected" :style="{background: seatColorMap.selected}"></view><text>预选</text></view>
 					<view class="lg-item"><view class="lg-box taken" :style="{background: seatColorMap.taken}"></view><text>锁定</text></view>
@@ -53,17 +53,20 @@
 					<view class="lg-item" v-if="invalidTotalCount > 0"><view class="lg-box invalid" :style="{background: seatColorMap.invalid}"></view><text>无效</text></view>
 					
 				</view>
+				<view class="legend" v-if="noSeatMode"><text class="ns-tip">本场为无座站区：只选分区不选座，提交后自动分配区内编号</text></view>
 				<view class="zoom-ctrl">
 					<text class="zc-btn refresh" :class="{busy: refreshing}" @click="refreshSeatMap">刷新</text>
-					<text class="zc-btn" @click="zoom(-0.25)">－</text>
-					<text class="zc-scale">{{ Math.round(scale * 100) }}%</text>
-					<text class="zc-btn" @click="zoom(0.25)">＋</text>
-					<text class="zc-btn fit" @click="fitOverview">适应</text>
+					<block v-if="!noSeatMode">
+						<text class="zc-btn" @click="zoom(-0.25)">－</text>
+						<text class="zc-scale">{{ Math.round(scale * 100) }}%</text>
+						<text class="zc-btn" @click="zoom(0.25)">＋</text>
+						<text class="zc-btn fit" @click="fitOverview">适应</text>
+					</block>
 				</view>
 			</view>
 
 			<!-- 标签筛选：点击标签进行选择（可多选，座位需同时含全部选中标签），不走关键词输入 -->
-			<view class="tag-filter" v-if="tagDefs.length > 0">
+			<view class="tag-filter" v-if="tagDefs.length > 0 && !noSeatMode">
 				<view class="tf-head">
 					<text class="tf-title">标签筛选</text>
 					<text class="tf-hint" v-if="activeTags.length === 0">点下方标签选择</text>
@@ -80,12 +83,12 @@
 					</view>
 				</scroll-view>
 			</view>
-			<view class="tag-filter-empty" v-else-if="isAdmin" @click="goSeatConfig">
+			<view class="tag-filter-empty" v-else-if="isAdmin && !noSeatMode" @click="goSeatConfig">
 				<text>本场暂未配置座位标签，点此前往配置</text>
 			</view>
 
-			<!-- 模糊搜索：按微信昵称 / 座位备注找人找座，命中结果可一键定位到画布 -->
-			<view class="seat-search">
+			<!-- 模糊搜索：按微信昵称 / 座位备注找人找座，命中结果可一键定位到画布（无座模式下无格子可定位，隐藏） -->
+			<view class="seat-search" v-if="!noSeatMode">
 				<view class="ss-box" :class="{focused: searchFocused}">
 					<view class="ss-icon"></view>
 					<input
@@ -131,8 +134,52 @@
 				</view>
 			</view>
 
+			<!-- 无座模式：分区选票卡片 + 我的票券列表（不渲染格子画布） -->
+			<view class="ns-panel" v-if="noSeatMode">
+				<view class="ns-area-list">
+					<view
+						class="ns-area-card"
+						v-for="area in areas"
+						:key="area._id"
+						:class="{stage: area.isStage, full: !area.isStage && areaLeft(area) <= 0, picked: !area.isStage && areaPickCount(area) > 0}"
+						:style="{borderColor: area.isStage ? '' : area.color}"
+						@click="onNsAreaTap(area)"
+					>
+						<view class="na-head">
+							<view class="na-dot" :style="{background: area.color}"></view>
+							<text class="na-name">{{area.name}}</text>
+							<text class="na-stage-tag" v-if="area.isStage">舞台</text>
+							<text class="na-price" v-else>¥{{area.price}}</text>
+						</view>
+						<block v-if="!area.isStage">
+							<view class="na-bar"><view class="na-bar-in" :style="{width: areaFillPercent(area) + '%', background: area.color}"></view></view>
+							<view class="na-foot">
+								<text class="na-left">剩余 {{areaLeft(area)}} 个名额</text>
+								<text class="na-picked" v-if="areaPickCount(area) > 0">已选 {{areaPickCount(area)}} 张</text>
+								<text class="na-btn" v-else-if="areaLeft(area) > 0">+ 选一张</text>
+								<text class="na-btn dis" v-else>已领完</text>
+							</view>
+						</block>
+					</view>
+				</view>
+				<!-- 我的票券：只展示区名+区内分配号，可改备注/释放 -->
+				<view class="ns-my" v-if="myTickets.length > 0">
+					<view class="nsm-title">我的票券（{{myTickets.length}}）</view>
+					<view class="nsm-item" v-for="t in myTickets" :key="t.key">
+						<view class="nsm-main">
+							<text class="nsm-label">{{t.label}}</text>
+							<text class="nsm-remark" v-if="t.remark">{{t.remark}}</text>
+							<text class="nsm-remark none" v-else>未留备注</text>
+						</view>
+						<text class="nsm-btn" @click="editSeatRemark(t)">改备注</text>
+						<text class="nsm-btn danger" @click="confirmReleaseMine(t)">释放</text>
+					</view>
+				</view>
+			</view>
+
 			<!-- 整场馆总览画布：座位固定按100%布局渲染，捏合缩放/拖拽平移只改外层 transform -->
 			<view
+				v-if="!noSeatMode"
 				class="map-scroll"
 				:style="{ height: mapH + 'px' }"
 				:gs="gestureState"
@@ -222,14 +269,14 @@
 						<text class="cs-del" @click="removeSeat(s)">×</text>
 					</view>
 				</view>
-				<view class="cart-seat empty" v-if="selectedSeats.length === 0">还没有选座位，点击上方座位选座</view>
+				<view class="cart-seat empty" v-if="selectedSeats.length === 0">{{noSeatMode ? '还没有选票，点击上方分区选票' : '还没有选座位，点击上方座位选座'}}</view>
 
 				<view class="cart-bottom">
 					<view class="cart-sum">
-						<text class="cs-count">已选 {{selectedSeats.length}}{{maxSeatsPerUser > 0 ? ' / ' + maxSeatsPerUser : ''}} 座</text>
+						<text class="cs-count">已选 {{selectedSeats.length}}{{maxSeatsPerUser > 0 ? ' / ' + maxSeatsPerUser : ''}} {{noSeatMode ? '张' : '座'}}</text>
 						<text class="cs-amount">花费 ¥{{totalAmount}}</text>
 					</view>
-					<button class="cart-submit" :disabled="selectedSeats.length === 0 || submitting" @click="confirmSubmit">确认选座</button>
+					<button class="cart-submit" :disabled="selectedSeats.length === 0 || submitting" @click="confirmSubmit">{{noSeatMode ? '确认选票' : '确认选座'}}</button>
 				</view>
 			</view>
 		</block>
@@ -308,6 +355,10 @@
 				seatColors: {},
 				// 管理员开关（Concert.hide_invalid_seats）：开启后不渲染未被占用的无效座位
 				hideInvalidSeats: false,
+				// 无座模式（Concert.no_seat_mode）：不渲染格子，只按区选票，区内编号由服务端提交时自动分配
+				noSeatMode: false,
+				// 无座模式暂选票券唯一 key 序号（同区可多张，不能以坐标为 key）
+				nsSeq: 0,
 				// 座位标签定义 [{id,name,color}]（Concert.seat_tags）；activeTags 为用户端筛选（多选 AND）
 				seatTags: [],
 				activeTags: [],
@@ -672,6 +723,26 @@
 				const nick = String(this.userNick || '').trim()
 				return !nick || nick === '微信用户'
 			},
+			// 无座模式：我的票券列表（seatLabel 为服务端下发的「区名 N号」匿名票号，按分配号升序）
+			myTickets() {
+				if (!this.noSeatMode) return []
+				const list = []
+				Object.keys(this.mySeatSet).forEach(key => {
+					const rec = this.mySeatSet[key] || {}
+					const parts = key.split('-')
+					const area = this.areas.find(a => a._id === parts[0]) || {}
+					list.push({
+						key,
+						areaId: parts[0],
+						row: Number(parts[1]) || 0,
+						col: Number(parts[2]) || 0,
+						assignNo: Number(rec.assignNo) || 0,
+						label: rec.seatLabel || area.name || '待分配',
+						remark: rec.remark || ''
+					})
+				})
+				return list.sort((a, b) => a.assignNo - b.assignNo)
+			},
 			// 模糊搜索：不区分大小写子串匹配占座人昵称与座位备注，我的座位排前；
 			// 标签不参与关键词输入筛选，统一走上方标签筛选栏点选；数据纯本地计算
 			searchResults() {
@@ -766,6 +837,52 @@
 				const total = (Number(area.rows) || 0) * (Number(area.cols) || 0)
 				const inv = Array.isArray(area.invalidSeats) ? area.invalidSeats.length : 0
 				return Math.max(total - inv, 0)
+			},
+
+			// ===== 无座模式 =====
+			// 本区选座车中暂存张数
+			areaPickCount(area) {
+				return this.selectedSeats.filter(s => s.areaId === area._id).length
+			},
+			// 剩余名额 = 容量 - 已售 - 本人暂存
+			areaLeft(area) {
+				return Math.max(this.areaCap(area) - (Number(area.selected) || 0) - this.areaPickCount(area), 0)
+			},
+			// 已售占比（卡片进度条）
+			areaFillPercent(area) {
+				const cap = this.areaCap(area)
+				if (cap <= 0) return 0
+				return Math.min(Math.round(((Number(area.selected) || 0) / cap) * 100), 100)
+			},
+			// 点分区卡片加一张暂选票券：坐标传 0，提交时由服务端自动分配区内编号
+			onNsAreaTap(area) {
+				if (area.isStage) return
+				if (!this.userId) {
+					this.requireLogin()
+					return
+				}
+				if (this.maxSeatsPerUser > 0 && this.selectedSeats.length >= this.maxSeatsPerUser) {
+					uni.showToast({ title: `每人最多选 ${this.maxSeatsPerUser} 张`, icon: 'none' })
+					return
+				}
+				if (this.areaLeft(area) <= 0) {
+					uni.showToast({ title: `「${area.name}」票位已领完`, icon: 'none' })
+					return
+				}
+				const key = `ns-${area._id}-${++this.nsSeq}`
+				const seat = {
+					areaId: area._id,
+					row: 0,
+					col: 0,
+					label: `${area.name}（编号提交后分配）`,
+					price: Number(area.price) || 0,
+					key,
+					remark: ''
+				}
+				const next = Object.assign({}, this.selectedSet)
+				next[key] = true
+				this.selectedSet = next
+				this.selectedSeats = this.selectedSeats.concat([seat])
 			},
 
 			// 座位前景色：根据生效背景亮度自动选白/深色，保证自定义配色下编号仍可读
@@ -1127,6 +1244,7 @@
 							this.seatVersion = Number(d.seatVersion) || 1
 							this.seatColors = d.seatColors || {}
 							this.hideInvalidSeats = d.hideInvalidSeats === true
+							this.noSeatMode = d.noSeatMode === true
 							this.syncSeatTags(d.seatTags)
 							this.isAdmin = !!d.isAdmin
 							this.focusIndex = -1
@@ -1136,7 +1254,7 @@
 							this.takenSet = taken
 
 							const mine = {}
-							;(d.mySeats || []).forEach(s => { mine[`${s.areaId}-${s.row}-${s.col}`] = { remark: s.remark || '' } })
+							;(d.mySeats || []).forEach(s => { mine[`${s.areaId}-${s.row}-${s.col}`] = { remark: s.remark || '', seatLabel: s.seatLabel || '', assignNo: Number(s.assignNo) || 0 } })
 							this.mySeatSet = mine
 
 							this.totalSelected = Number(d.totalSelected) || 0
@@ -1145,10 +1263,12 @@
 							// 我的座位已从可选池剔除，清空与之冲突的暂存
 							this.selectedSet = {}
 							this.selectedSeats = []
-							// 先量好布局再适配缩放，否则 fitOverview 会按旧高度算
-							this.$nextTick(() => this.measureLayout(() => this.fitOverview()))
-							// 操作提示只重进页面首次弹一次，不占用顶部高度
-							this.showMapHint()
+							// 先量好布局再适配缩放，否则 fitOverview 会按旧高度算；无座模式不渲染画布，跳过
+							if (!this.noSeatMode) {
+								this.$nextTick(() => this.measureLayout(() => this.fitOverview()))
+								// 操作提示只重进页面首次弹一次，不占用顶部高度
+								this.showMapHint()
+							}
 						} else {
 							uni.showToast({ title: res.result.message || '加载失败', icon: 'none' })
 						}
@@ -1193,6 +1313,7 @@
 						this.maxSeatsPerUser = Number(d.maxSeatsPerUser) || 0
 						this.seatColors = d.seatColors || {}
 						this.hideInvalidSeats = d.hideInvalidSeats === true
+						this.noSeatMode = d.noSeatMode === true
 						this.syncSeatTags(d.seatTags)
 						this.isAdmin = !!d.isAdmin
 
@@ -1201,7 +1322,7 @@
 						this.takenSet = taken
 
 						const mine = {}
-						;(d.mySeats || []).forEach(s => { mine[`${s.areaId}-${s.row}-${s.col}`] = { remark: s.remark || '' } })
+						;(d.mySeats || []).forEach(s => { mine[`${s.areaId}-${s.row}-${s.col}`] = { remark: s.remark || '', seatLabel: s.seatLabel || '', assignNo: Number(s.assignNo) || 0 } })
 						this.mySeatSet = mine
 
 						this.totalSelected = Number(d.totalSelected) || 0
@@ -1776,7 +1897,7 @@
 							const area = this.areas.find(a => a._id === s.areaId)
 							if (area) area.selected = (area.selected || 0) + 1
 						}
-						mine[key] = { remark: s.remark || '' }
+						mine[key] = { remark: s.remark || '', seatLabel: s.seatLabel || '', assignNo: Number(s.assignNo) || 0 }
 						const next = Object.assign({}, this.selectedSet)
 						delete next[key]
 						this.selectedSet = next
@@ -1784,6 +1905,8 @@
 					this.mySeatSet = mine
 					this.totalSelected += addedNow
 					this.selectedSeats = []
+					// 无座模式：暂存票 key 非坐标，提交成功后直接清空选座索引
+					if (this.noSeatMode) this.selectedSet = {}
 					this.guidExpense(data)
 					return
 				}
@@ -2874,5 +2997,165 @@
 	&.gray { background: #f0f0f0; color: #666666; }
 	&.main { background: linear-gradient(135deg, #2196F3 0%, #1976D2 100%); color: #ffffff; }
 	&.busy { opacity: 0.6; }
+}
+
+/* ===== 无座模式：分区选票卡片与我的票券 ===== */
+.ns-tip {
+	font-size: 22rpx;
+	color: #5b21b6;
+	background: #f3e8ff;
+	padding: 6rpx 16rpx;
+	border-radius: 999rpx;
+}
+.ns-panel {
+	padding: 8rpx 20rpx 0;
+}
+.ns-area-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16rpx;
+}
+.ns-area-card {
+	width: calc(50% - 8rpx);
+	box-sizing: border-box;
+	background: #ffffff;
+	border: 2rpx solid #e0e3ec;
+	border-radius: 20rpx;
+	padding: 20rpx;
+	box-shadow: 0 4rpx 12rpx rgba(31, 42, 68, 0.06);
+	&.stage {
+		width: 100%;
+		background: #f5f6fa;
+		border-style: dashed;
+		border-color: #c5cae9;
+		opacity: 0.7;
+	}
+	&.full {
+		opacity: 0.55;
+		.na-btn { background: #eceff1; color: #90a4ae; }
+	}
+	&.picked {
+		box-shadow: 0 4rpx 16rpx rgba(91, 33, 182, 0.18);
+	}
+}
+.na-head {
+	display: flex;
+	align-items: center;
+}
+.na-dot {
+	width: 18rpx;
+	height: 18rpx;
+	border-radius: 50%;
+	margin-right: 10rpx;
+	flex-shrink: 0;
+}
+.na-name {
+	flex: 1;
+	font-size: 30rpx;
+	font-weight: 600;
+	color: #2c3e50;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.na-price {
+	font-size: 24rpx;
+	font-weight: 600;
+	color: #e53935;
+}
+.na-stage-tag {
+	font-size: 22rpx;
+	color: #90a4ae;
+}
+.na-bar {
+	margin-top: 16rpx;
+	height: 10rpx;
+	border-radius: 999rpx;
+	background: #eef1f6;
+	overflow: hidden;
+}
+.na-bar-in {
+	height: 100%;
+	border-radius: 999rpx;
+	transition: width 0.3s;
+}
+.na-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 12rpx;
+}
+.na-left {
+	font-size: 22rpx;
+	color: #607d8b;
+}
+.na-picked {
+	font-size: 22rpx;
+	font-weight: 600;
+	color: #5b21b6;
+}
+.na-btn {
+	font-size: 22rpx;
+	color: #ffffff;
+	background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
+	padding: 8rpx 18rpx;
+	border-radius: 999rpx;
+	&.dis {
+		background: #eceff1;
+		color: #90a4ae;
+	}
+}
+.ns-my {
+	margin-top: 20rpx;
+	background: #ffffff;
+	border-radius: 20rpx;
+	padding: 20rpx;
+	box-shadow: 0 4rpx 12rpx rgba(31, 42, 68, 0.06);
+}
+.nsm-title {
+	font-size: 28rpx;
+	font-weight: 600;
+	color: #2c3e50;
+	margin-bottom: 8rpx;
+}
+.nsm-item {
+	display: flex;
+	align-items: center;
+	padding: 16rpx 0;
+	border-bottom: 1rpx solid #f0f2f7;
+	&:last-child { border-bottom: none; }
+}
+.nsm-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+.nsm-label {
+	font-size: 28rpx;
+	font-weight: 600;
+	color: #5b21b6;
+}
+.nsm-remark {
+	font-size: 22rpx;
+	color: #607d8b;
+	margin-top: 4rpx;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	&.none { color: #b0bec5; }
+}
+.nsm-btn {
+	font-size: 24rpx;
+	color: #1976D2;
+	padding: 10rpx 20rpx;
+	margin-left: 12rpx;
+	background: #e3f2fd;
+	border-radius: 999rpx;
+	flex-shrink: 0;
+	&.danger {
+		color: #e53935;
+		background: #fdecea;
+	}
 }
 </style>

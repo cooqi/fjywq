@@ -9,6 +9,10 @@
  *   - releaseAny  : 管理员释放任意人的座位（服务端二次校验管理员身份）
  *   - updateRemark: 修改已选座位的备注（本人可改自己的，管理员可改任意人的，服务端二次校验）
  *   - setSeatTags : 修改已选座位的标签（本人可改自己的，管理员可改任意人的，服务端二次校验）
+ * 无座模式（Concert.no_seat_mode，音乐节站区）：座位表照常按分区×格子配置，
+ *   用户端不渲染格子与座位号，只点选分区；submit 收到 row/col 非正数时服务端在区内
+ *   自动分配最小空闲格，并按区维护递增 assign_no（区内分配号）作为对用户展示的票号；
+ *   非管理员接口返回同步遮蔽真实行列坐标，仅管理员可见明细。
  * 说明：uniCloud-支付宝云不支持数据库事务，故采用「提交前重新查询已占集合 → 逐条写入 →
  * 任一条失败则删除本次已写入记录」的方式实现整批原子效果。
  */
@@ -76,6 +80,43 @@ function buildSeatLabel(area, row, col) {
 	const name = (area && area.name) || '';
 	// 分区名与排号之间加空格，避免「VIP1 11排」与「VIP 11排」产生歧义
 	return name ? `${name} ${rText}${cText}` : `${rText}${cText}`;
+}
+
+// 无座模式下对用户展示的票号文本：如「A区 12号」，不暴露真实排/列
+function buildAnonLabel(area, assignNo) {
+	const name = (area && area.name) || '';
+	return `${name} ${assignNo}号`;
+}
+
+// 无座模式：按区汇总已占坐标、无效座与历史最大分配号，供自动分配用
+function buildAreaAlloc(area, selections) {
+	const invalidSet = {};
+	(Array.isArray(area.invalidSeats) ? area.invalidSeats : []).forEach(s => {
+		if (s && s.row && s.col) invalidSet[`${s.row}-${s.col}`] = true;
+	});
+	const usedSet = {};
+	let maxAssign = 0;
+	(selections || []).forEach(item => {
+		if (item.areaId !== area._id) return;
+		usedSet[`${item.row}-${item.col}`] = true;
+		const no = Number(item.assign_no) || 0;
+		if (no > maxAssign) maxAssign = no;
+	});
+	return { invalidSet, usedSet, maxAssign };
+}
+
+// 无座模式自动分配：按 row→col 顺序找区内最小空闲可售票位，扫完返回 null 表示本区已满
+function allocSeat(area, alloc) {
+	const rows = Number(area.rows) || 0;
+	const cols = Number(area.cols) || 0;
+	for (let r = 1; r <= rows; r++) {
+		for (let c = 1; c <= cols; c++) {
+			const key = `${r}-${c}`;
+			if (alloc.usedSet[key] || alloc.invalidSet[key]) continue;
+			return { row: r, col: c };
+		}
+	}
+	return null;
 }
 
 // 读取分区配置（含自定义编号数组），按 sort 排序；getSeatMap / getRoster 共用
@@ -205,7 +246,10 @@ async function getSeatMap(event) {
 		}, 0);
 		
 		const isAdmin = await isAdminUser(userId);
-		const selections = await getAllByPage({ concertId }, { areaId: true, row: true, col: true, userId: true, remark: true, nickname: true });
+		const noSeatMode = concert.no_seat_mode === true;
+		const selections = await getAllByPage({ concertId }, { areaId: true, row: true, col: true, userId: true, remark: true, nickname: true, seatLabel: true, assign_no: true });
+		const areaMap = {};
+		areas.forEach(item => { areaMap[item._id] = item; });
 		
 		// 分区/全场已选统计（含所有人），备注为自愿公开内容，他人座位仅返回备注不返回昵称头像
 		const selectedByArea = {};
@@ -213,8 +257,9 @@ async function getSeatMap(event) {
 			selectedByArea[item.areaId] = (selectedByArea[item.areaId] || 0) + 1;
 		});
 		
-		// 他人占座默认只返回坐标与备注，避免泄露个人信息；管理员额外返回昵称用于代为释放
-		const taken = selections
+		// 他人占座默认只返回坐标与备注，避免泄露个人信息；管理员额外返回昵称用于代为释放；
+		// 无座模式下普通用户不渲染格子，真实行列坐标不下发（仅逐区统计可见）
+		const taken = noSeatMode && !isAdmin ? [] : selections
 			.filter(item => item.userId !== userId)
 			.map(item => {
 				const seat = { areaId: item.areaId, row: item.row, col: item.col, remark: item.remark || '' };
@@ -225,9 +270,18 @@ async function getSeatMap(event) {
 				
 				return seat;
 			});
+		// 我的座位始终下发（含本人坐标供释放）；无座模式下展示文本改用区内分配号
 		const mySeats = selections
 			.filter(item => item.userId === userId)
-			.map(item => ({ areaId: item.areaId, row: item.row, col: item.col, seatLabel: item.seatLabel || '', remark: item.remark || '' }));
+			.map(item => {
+				const area = areaMap[item.areaId] || {};
+				const assignNo = Number(item.assign_no) || 0;
+				const label = noSeatMode
+					? (assignNo > 0 ? buildAnonLabel(area, assignNo) : (item.seatLabel || area.name || ''))
+					: (item.seatLabel || '');
+				
+				return { areaId: item.areaId, row: item.row, col: item.col, seatLabel: label, assignNo, remark: item.remark || '' };
+			});
 		
 		return {
 			code: 0,
@@ -251,6 +305,8 @@ async function getSeatMap(event) {
 				seatTags: Array.isArray(concert.seat_tags) ? concert.seat_tags : [],
 				// 隐藏无效座位开关：开启后前端不渲染未被占用的无效位
 				hideInvalidSeats: concert.hide_invalid_seats === true,
+				// 无座模式：前端隐藏格子与座位号，只按区选票
+				noSeatMode,
 				totalSelected: selections.length,
 				totalCapacity: capacity,
 				canvasW: canvas.canvasW,
@@ -301,17 +357,36 @@ async function getRoster(event) {
 			return sum + Math.max(item.rows * item.cols - inv, 0);
 		}, 0);
 		
-		const selections = await getAllByPage({ concertId }, { areaId: true, row: true, col: true, userId: true, remark: true, nickname: true, seatLabel: true, createTime: true });
+		const selections = await getAllByPage({ concertId }, { areaId: true, row: true, col: true, userId: true, remark: true, nickname: true, seatLabel: true, assign_no: true, createTime: true });
 		
+		const isAdmin = await isAdminUser(userId);
+		const noSeatMode = concert.no_seat_mode === true;
 		const selectedByArea = {};
 		const seats = selections.map(item => {
 			selectedByArea[item.areaId] = (selectedByArea[item.areaId] || 0) + 1;
 			const area = areaMap[item.areaId];
+			const assignNo = Number(item.assign_no) || 0;
+			// 无座模式：非管理员只看到「区名 + 区内分配号」，真实行列坐标不下发
+			if (noSeatMode && !isAdmin) {
+				return {
+					areaId: item.areaId,
+					row: 0,
+					col: 0,
+					seatLabel: assignNo > 0 ? buildAnonLabel(area || {}, assignNo) : (item.seatLabel || (area ? area.name : '') || ''),
+					assignNo,
+					nickname: item.nickname || '',
+					remark: item.remark || '',
+					mine: !!userId && item.userId === userId,
+					createTime: item.createTime || 0
+				};
+			}
+			
 			return {
 				areaId: item.areaId,
 				row: item.row,
 				col: item.col,
 				seatLabel: item.seatLabel || (area ? buildSeatLabel(area, item.row, item.col) : `${item.row}排${item.col}号`),
+				assignNo,
 				nickname: item.nickname || '',
 				remark: item.remark || '',
 				mine: !!userId && item.userId === userId,
@@ -334,6 +409,9 @@ async function getRoster(event) {
 				seatColors: concert.seat_colors || {},
 				// 座位标签定义 [{id,name,color}]，预览页在单元格右下角渲染标签圆点
 				seatTags: Array.isArray(concert.seat_tags) ? concert.seat_tags : [],
+				// 无座模式：预览页改按分区列表展示票号；isAdmin 决定后端是否已遮蔽坐标
+				noSeatMode,
+				isAdmin,
 				totalSelected: selections.length,
 				totalCapacity: capacity,
 				areas: areas.map(item => Object.assign({}, item, { selected: selectedByArea[item._id] || 0 })),
@@ -409,6 +487,12 @@ async function submit(event) {
 		}
 		
 		const areasRes = await db.collection(AREA_COLLECTION).where({ concertId }).get();
+		const noSeatMode = concert.no_seat_mode === true;
+		// 无座模式需要全量已占记录（含 assign_no）做区内自动分配与票号递增；有座模式维持轻量查询
+		const allSelections = noSeatMode
+			? await getAllByPage({ concertId }, { areaId: true, row: true, col: true, assign_no: true })
+			: [];
+		const noSeatAllocMap = {};
 		const areaMap = {};
 		(areasRes.data || []).forEach(item => {
 			// 无效座位坐标集：key 为 row-col，提交时服务端拦截
@@ -426,14 +510,18 @@ async function submit(event) {
 				isStage: !!item.isStage,
 				rowLabels: Array.isArray(item.rowLabels) ? item.rowLabels : [],
 				colLabels: Array.isArray(item.colLabels) ? item.colLabels : [],
-				invalidSet: invSet
+				invalidSet: invSet,
+				invalidCount: Object.keys(invSet).length
 			};
+			if (noSeatMode && !item.isStage) {
+				noSeatAllocMap[item._id] = buildAreaAlloc(areaMap[item._id], allSelections);
+			}
 		});
 		if (Object.keys(areaMap).length === 0) {
 			return { code: -1, message: '座位表未配置，请联系管理员' };
 		}
 		
-		// 归一化并校验坐标边界、去重
+		// 归一化并校验坐标边界、去重；无座模式下 row/col 非正数视为「只选票区」，由服务端自动分配
 		const seen = {};
 		const wanted = [];
 		for (const item of seats) {
@@ -447,24 +535,39 @@ async function submit(event) {
 			if (area.isStage) {
 				return { code: -1, message: '舞台/装饰区不可选座' };
 			}
-			if (!(row >= 1 && row <= area.rows) || !(col >= 1 && col <= area.cols)) {
+			let finalRow = row;
+			let finalCol = col;
+			let assignNo = 0;
+			if (noSeatMode && !(row >= 1) && !(col >= 1)) {
+				const alloc = noSeatAllocMap[area._id];
+				const free = allocSeat(area, alloc);
+				if (!free) {
+					return { code: -1, message: `「${area.name}」票位已领完，请选择其他分区或稍后再试` };
+				}
+				alloc.usedSet[`${free.row}-${free.col}`] = true;
+				alloc.maxAssign += 1;
+				assignNo = alloc.maxAssign;
+				finalRow = free.row;
+				finalCol = free.col;
+			}
+			if (!(finalRow >= 1 && finalRow <= area.rows) || !(finalCol >= 1 && finalCol <= area.cols)) {
 				return { code: -1, message: `座位坐标超出「${area.name}」范围（${area.rows}排 ${area.cols}列）` };
 			}
 			// 管理员标记的无效座位不可选（不信任前端置灰，服务端二次拦截）
-			if (area.invalidSet[`${row}-${col}`]) {
-				return { code: -1, message: `座位 ${buildSeatLabel(area, row, col)} 已被设为无效，请刷新座位图后重选` };
+			if (area.invalidSet[`${finalRow}-${finalCol}`]) {
+				return { code: -1, message: `座位 ${buildSeatLabel(area, finalRow, finalCol)} 已被设为无效，请刷新座位图后重选` };
 			}
 			
-			const key = seatKey(area._id, row, col);
+			const key = seatKey(area._id, finalRow, finalCol);
 			if (seen[key]) continue;
 			seen[key] = true;
 			// 每个座位独立备注（选填，最长 100 字）；旧版客户端不带 item.remark 时回退整批备注
 			const seatRemark = (item.remark == null ? fallbackRemark : String(item.remark).trim()).slice(0, 100);
-			wanted.push({ areaId: area._id, row, col, area, remark: seatRemark });
+			wanted.push({ areaId: area._id, row: finalRow, col: finalCol, area, remark: seatRemark, assignNo });
 		}
 		
 		// 幂等：属于自己的座位视为已选成功，不重复写入
-		const mineRes = await getAllByPage({ concertId, userId }, { areaId: true, row: true, col: true, seatLabel: true, remark: true });
+		const mineRes = await getAllByPage({ concertId, userId }, { areaId: true, row: true, col: true, seatLabel: true, assign_no: true, remark: true });
 		const mineSet = {};
 		const mineMap = {};
 		mineRes.forEach(item => {
@@ -486,21 +589,28 @@ async function submit(event) {
 		
 		let successSeats = alreadyMine.map(item => {
 			const rec = mineMap[seatKey(item.areaId, item.row, item.col)] || {};
+			const recAssign = Number(rec.assign_no) || 0;
+			// 无座模式：展示文本用「区名 + 区内分配号」，不暴露真实排/列
+			const label = noSeatMode
+				? (recAssign > 0 ? buildAnonLabel(item.area, recAssign) : (rec.seatLabel || buildAnonLabel(item.area, 0)))
+				: (rec.seatLabel || buildSeatLabel(item.area, item.row, item.col));
+			
 			return {
 				areaId: item.areaId,
 				row: item.row,
 				col: item.col,
-				seatLabel: rec.seatLabel || buildSeatLabel(item.area, item.row, item.col),
+				seatLabel: label,
+				assignNo: recAssign,
 				remark: rec.remark || '',
 				price: item.area.price
 			};
 		});
 		
 		if (fresh.length > 0) {
-			// 先查：提交前重新拉取已占集合，尽量缩小并发窗口
-			const takenRes = await getAllByPage({ concertId }, { areaId: true, row: true, col: true });
+			// 先查：提交前重新拉取已占集合，尽量缩小并发窗口（无座模式复用自动分配前的全量查询）
+			const takenRows = noSeatMode ? allSelections : await getAllByPage({ concertId }, { areaId: true, row: true, col: true });
 			const takenSet = {};
-			takenRes.forEach(item => { takenSet[seatKey(item.areaId, item.row, item.col)] = true; });
+			takenRows.forEach(item => { takenSet[seatKey(item.areaId, item.row, item.col)] = true; });
 			
 			const conflicts = fresh.filter(item => !!takenSet[seatKey(item.areaId, item.row, item.col)]);
 			if (conflicts.length > 0) {
@@ -513,7 +623,7 @@ async function submit(event) {
 							areaId: item.areaId,
 							row: item.row,
 							col: item.col,
-							seatLabel: buildSeatLabel(item.area, item.row, item.col),
+							seatLabel: noSeatMode ? buildAnonLabel(item.area, item.assignNo) : buildSeatLabel(item.area, item.row, item.col),
 							reason: 'TAKEN'
 						}))
 					}
@@ -528,13 +638,15 @@ async function submit(event) {
 			const now = Date.now();
 			
 			for (const item of fresh) {
-				const seatLabel = buildSeatLabel(item.area, item.row, item.col);
+				const seatLabel = noSeatMode ? buildAnonLabel(item.area, item.assignNo) : buildSeatLabel(item.area, item.row, item.col);
 				const addRes = await db.collection(SELECT_COLLECTION).add({
 					concertId,
 					areaId: item.areaId,
 					row: item.row,
 					col: item.col,
 					seatLabel,
+					// 无座模式下的区内分配号（对用户展示的票号）；有座模式写 0
+					assign_no: noSeatMode ? item.assignNo : 0,
 					remark: item.remark,
 					userId,
 					nickname,
@@ -548,6 +660,7 @@ async function submit(event) {
 					row: item.row,
 					col: item.col,
 					seatLabel,
+					assignNo: item.assignNo,
 					remark: item.remark,
 					price: item.area.price
 				});
@@ -562,7 +675,7 @@ async function submit(event) {
 		
 		return {
 			code: 0,
-			message: '选座成功',
+			message: noSeatMode ? '选票成功' : '选座成功',
 			data: {
 				successSeats,
 				addedCount: fresh.length,

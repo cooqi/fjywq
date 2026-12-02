@@ -408,6 +408,7 @@ async function add(event) {
 			max_seats_per_user: 6,
 			seat_version: 1,
 			seat_tags: [],
+			no_seat_mode: false,
 			createTime: Date.now()
 		});
 		
@@ -602,7 +603,9 @@ async function getSeatConfig(event) {
 					// 座位标签定义 [{id,name,color}]，配置页回显与用户端筛选用
 					seat_tags: Array.isArray(concert.seat_tags) ? concert.seat_tags : [],
 					// 用户端是否隐藏无效座位（隐藏时仅隐藏未被占用的无效位）
-					hide_invalid_seats: concert.hide_invalid_seats === true
+					hide_invalid_seats: concert.hide_invalid_seats === true,
+					// 无座模式（音乐节站区）：用户端只见分区与区内分配号，不见格子与具体座位号
+					no_seat_mode: concert.no_seat_mode === true
 				},
 				areas: areaList,
 				canvasW: canvas.canvasW,
@@ -930,6 +933,10 @@ async function saveSeatConfig(event) {
 		// 隐藏无效座位开关：未传不动，传了按布尔覆盖
 		if (event.hideInvalidSeats !== undefined) {
 			concertUpdate.hide_invalid_seats = !!event.hideInvalidSeats;
+		}
+		// 无座模式开关：同样未传不动，传了按布尔覆盖
+		if (event.noSeatMode !== undefined) {
+			concertUpdate.no_seat_mode = !!event.noSeatMode;
 		}
 		
 		await db.collection('Concert').doc(concertId).update(concertUpdate);
