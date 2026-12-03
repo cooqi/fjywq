@@ -154,9 +154,9 @@
 						<block v-if="!area.isStage">
 							<view class="na-bar"><view class="na-bar-in" :style="{width: areaFillPercent(area) + '%', background: area.color}"></view></view>
 							<view class="na-foot">
-								<text class="na-left">剩余 {{areaLeft(area)}} 个名额</text>
-								<text class="na-picked" v-if="areaPickCount(area) > 0">已选 {{areaPickCount(area)}} 张</text>
-								<text class="na-btn" v-else-if="areaLeft(area) > 0">+ 选一张</text>
+								<!-- 已选 = 分区总已选（服务端已售 + 本人暂存） -->
+								<text class="na-picked">已选 {{areaTotalSelected(area)}} 张</text>
+								<text class="na-btn" v-if="areaLeft(area) > 0">+ 选一张</text>
 								<text class="na-btn dis" v-else>已领完</text>
 							</view>
 						</block>
@@ -843,6 +843,10 @@
 			// 本区选座车中暂存张数
 			areaPickCount(area) {
 				return this.selectedSeats.filter(s => s.areaId === area._id).length
+			},
+			// 本区总共已选张数 = 服务端已售 + 本人暂存（暂存虽未提交，也视为占位）
+			areaTotalSelected(area) {
+				return (Number(area.selected) || 0) + this.areaPickCount(area)
 			},
 			// 剩余名额 = 容量 - 已售 - 本人暂存
 			areaLeft(area) {

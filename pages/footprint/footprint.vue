@@ -183,7 +183,10 @@
 					data: {
 						type: 'get',
 						userId: this.userInfo._id,
-						payType: ['演唱会', '音乐节', '见面会']
+						payType: ['演唱会', '音乐节', '见面会'],
+						// 按演出时间（云函数联查 Concert 表 time）升序，航线按时间顺序串联
+						sortBy: 'concertTime',
+						sortOrder: 'asc'
 					},
 					success: (res) => {
 						this.loading = false
@@ -212,10 +215,17 @@
 				const routePoints = []
 				let totalDist = 0
 				
-				// 按时间排序
-				const sortedRecords = records.sort((a, b) => {
-					return new Date(a.payTime || 0) - new Date(b.payTime || 0)
-				})
+				// 服务端已按演出时间（Concert.time）升序，航线按时间顺序串联；这里兜底一次（旧版云函数未部署时也能按时间排序），
+				// 优先级：云函数附带的 concertTime > payTime > creatTime
+				const toShowTime = (r) => {
+					const ct = Number(r.concertTime)
+					if (isFinite(ct) && ct > 0) return ct
+					const parsed = Date.parse(String(r.payTime || '').trim())
+					if (isFinite(parsed)) return parsed
+					const created = Number(String(r.creatTime || '').trim())
+					return isFinite(created) ? created : 0
+				}
+				const sortedRecords = records.slice().sort((a, b) => toShowTime(a) - toShowTime(b))
 				
 				sortedRecords.forEach(record => {
 					// 从地址中提取省份信息
@@ -234,17 +244,20 @@
 					if (!province) province = '未知省份'
 					if (!city) city = '未知城市'
 					
-					// 添加到省份映射
+					// 添加到省份映射（记录已按时间升序，lastTime 随遍历不断更新为该省最近一场演出时间）
+					const showTime = toShowTime(record)
 					if (!provinceMap[province]) {
 						provinceMap[province] = {
 							name: province,
 							count: 1,
 							cities: new Set([city]),
-							records: []
+							records: [],
+							lastTime: showTime
 						}
 					} else {
 						provinceMap[province].count++
 						provinceMap[province].cities.add(city)
+						provinceMap[province].lastTime = Math.max(provinceMap[province].lastTime || 0, showTime)
 					}
 					// 存储记录详情
 					provinceMap[province].records.push({
@@ -276,17 +289,18 @@
 					}
 				})
 				
-				this.provinceList = Object.values(provinceMap).map(item => ({
-					...item,
-					cities: Array.from(item.cities),
-					records: item.records
-				})).sort((a, b) => b.count - a.count)
+				// 省份列表按最近一次演出时间倒序（最新去过的省在前），航线/省内记录仍保持时间正序
+				this.provinceList = Object.values(provinceMap)
+					.sort((a, b) => (b.lastTime || 0) - (a.lastTime || 0))
+					.map(item => ({
+						...item,
+						cities: Array.from(item.cities),
+						records: item.records
+					}))
 				
 				this.routeData = routePoints
 				this.totalDistance = Math.round(totalDist)
 				
-				console.log('足迹数据:', this.provinceList)
-				console.log('路线数据:', this.routeData)
 				
 				// 绘制地图（v-if 后 canvas 需要时间渲染）
 				setTimeout(() => {

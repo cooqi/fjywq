@@ -299,7 +299,7 @@ exports.main = async (event, context) => {
 				.get()
 			
 			// 兼容存量数据：creatTime 可能是字符串时间戳，跨类型 orderBy 会错乱，
-			// 归一化为毫秒数字后再按创建时间倒序（最新在最前）
+			// 归一化为毫秒数字后再排序（默认创建时间倒序，最新在最前）
 			const toTimeNum = (val) => {
 				if (typeof val === 'number' && isFinite(val)) return val
 				const str = String(val === null || val === undefined ? '' : val).trim()
@@ -307,7 +307,45 @@ exports.main = async (event, context) => {
 				const parsed = Date.parse(str)
 				return isFinite(parsed) ? parsed : 0
 			}
-			const list = (res.data || []).sort((a, b) => toTimeNum(b.creatTime) - toTimeNum(a.creatTime))
+			// 可选按演出时间排序（sortBy: 'concertTime'，足迹页行程按时间升序）：
+			// 用记录上的 concertID 联查 Concert 表 time 字段；未关联场次或场次时间非法的记录，
+			// 回退用 payTime、再回退 creatTime；不传 sortBy 时保持原默认排序，不影响账本列表
+			const sortByConcert = event.sortBy === 'concertTime'
+			const asc = event.sortOrder === 'asc'
+			const concertTimeMap = {}
+			if (sortByConcert) {
+				const ids = Array.from(new Set((res.data || []).map(r => r.concertID).filter(Boolean)))
+				if (ids.length > 0) {
+					try {
+						const cRes = await db.collection('Concert')
+							.where({ _id: dbCmd.in(ids) })
+							.field({ time: true })
+							.limit(ids.length)
+							.get()
+						;(cRes.data || []).forEach(c => { concertTimeMap[c._id] = toTimeNum(c.time) })
+					} catch (e) {
+						console.error('联查演出时间失败，回退 payTime 排序:', e)
+					}
+				}
+			}
+			const recordTimeNum = (item) => {
+				const ct = concertTimeMap[item.concertID]
+				if (ct) return ct
+				const parsed = Date.parse(String(item.payTime || '').trim())
+				if (isFinite(parsed)) return parsed
+				return toTimeNum(item.creatTime)
+			}
+			const list = (res.data || []).sort((a, b) => {
+				if (sortByConcert) {
+					const diff = recordTimeNum(a) - recordTimeNum(b)
+					return asc ? diff : -diff
+				}
+				return toTimeNum(b.creatTime) - toTimeNum(a.creatTime)
+			})
+			// 附带解析出的演出时间（毫秒时间戳，0 表示未关联/非法），便于前端展示与兜底排序
+			if (sortByConcert) {
+				list.forEach(item => { item.concertTime = concertTimeMap[item.concertID] || 0 })
+			}
 			
 			console.log('查询结果数量:', list.length)
 			
