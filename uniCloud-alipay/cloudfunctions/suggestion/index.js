@@ -54,13 +54,15 @@ exports.main = async (event, context) => {
 			
 			// 使用角色判断权限
 			if (isAdmin(userInfo)) {
-				// 【管理员视角】：查只获取 status 为 'todo' 的数据（兼容历史无 status 字段的数据）
+				// 【管理员视角】：排除软删除，只获取 status 为 'todo' 的数据（兼容历史无 status 字段的数据）
 				query = query.where({
+					is_deleted: dbCmd.neq(true),
 					status: dbCmd.eq('todo').or(dbCmd.exists(false))
 				})
 			} else {
-				// 【普通用户视角】：查看自己提交的，且已经被回复的数据
+				// 【普通用户视角】：排除软删除，查看自己提交的，且已经被回复的数据
 				query = query.where({
+					is_deleted: dbCmd.neq(true),
 					userId: userId,
 					answer: dbCmd.exists(true).and(dbCmd.neq(null)).and(dbCmd.neq(''))
 				})
@@ -99,8 +101,9 @@ exports.main = async (event, context) => {
 			const page = Math.max(Number(event.page) || 0, 0)
 			const pageSize = Math.min(Math.max(Number(event.pageSize) || 10, 1), 50)
 			
-			// 历史 = 已处理（status 存在且不为 'todo'），与待处理列表互补
+			// 历史 = 已处理（status 存在且不为 'todo'），排除软删除，与待处理列表互补
 			const where = {
+				is_deleted: dbCmd.neq(true),
 				status: dbCmd.exists(true).and(dbCmd.neq('todo'))
 			}
 			

@@ -12,13 +12,34 @@
 					<uni-icons type="gear" size="20" color="#ef4444"></uni-icons>
 					<text>用户注销管理</text>
 				</view>
-				<view class="tip-desc">输入目标用户的 userID，选择要执行的操作。所有操作均不可撤销，请谨慎操作。</view>
+				<view class="tip-desc">输入目标用户的 userID，可先「查询数据分布」确认各表数据量，再选择执行的操作。所有变更操作均不可撤销，请谨慎操作。</view>
 			</view>
 
 			<!-- userID 输入 -->
 			<view class="input-card">
 				<view class="label">用户 userID</view>
 				<input class="uid-input" v-model="userId" placeholder="请输入用户的 userID" />
+				<button class="query-btn" :disabled="statsLoading" @click="doQuery">
+					{{ statsLoading ? '查询中...' : '查询数据分布' }}
+				</button>
+			</view>
+
+			<!-- 查询结果 -->
+			<view v-if="stats" class="stats-card">
+				<view class="stats-title">
+					<uni-icons type="info" size="18" color="#8b5cf6"></uni-icons>
+					<text>数据分布（共 {{ stats.total }} 条）</text>
+				</view>
+				<view class="user-status">
+					<text class="us-item">账号：{{ stats.exists ? ('存在' + (stats.nickName ? '（' + stats.nickName + '）' : '')) : '不存在' }}</text>
+					<text class="us-item" :class="{ danger: stats.blacklisted }">黑名单：{{ stats.blacklisted ? '已拉黑' : '未拉黑' }}</text>
+				</view>
+				<view class="stats-list">
+					<view class="stats-row" v-for="(cnt, name) in stats.summary" :key="name">
+						<text class="stats-name">{{ name }}</text>
+						<text class="stats-num" :class="{ zero: cnt === 0 }">{{ cnt }}</text>
+					</view>
+				</view>
 			</view>
 
 			<!-- 操作区 -->
@@ -69,7 +90,9 @@
 				userId: '',
 				userInfo: {},
 				isSuper: false,
-				resultText: ''
+				resultText: '',
+				stats: null,
+				statsLoading: false
 			}
 		},
 		onLoad() {
@@ -95,6 +118,28 @@
 					return ''
 				}
 				return id
+			},
+
+			// 查询用户在各表的数据分布
+			doQuery() {
+				const id = this.checkUserId()
+				if (!id) return
+				this.statsLoading = true
+				uniCloud.callFunction({
+					name: 'user-cancel',
+					data: { action: 'queryStats', userId: id, userInfo: this.userInfo }
+				}).then((res) => {
+					const ret = res.result || {}
+					if (ret.code === 200) {
+						this.stats = ret.data
+					} else {
+						uni.showToast({ title: ret.message || '查询失败', icon: 'none' })
+					}
+				}).catch(() => {
+					uni.showToast({ title: '网络异常', icon: 'none' })
+				}).finally(() => {
+					this.statsLoading = false
+				})
 			},
 
 			// 统一调用云函数
@@ -210,6 +255,67 @@
 		border-radius: 12rpx;
 		font-size: 28rpx;
 		box-sizing: border-box;
+	}
+	.query-btn {
+		margin-top: 20rpx;
+		width: 100%;
+		height: 80rpx;
+		line-height: 80rpx;
+		background: linear-gradient(135deg, #8b5cf6 0%, #a78bfa 100%);
+		color: #fff;
+		border-radius: 40rpx;
+		font-size: 28rpx;
+		font-weight: 600;
+		border: none;
+		box-shadow: 0 6rpx 16rpx rgba(139, 92, 246, 0.3);
+		&::after { border: none; }
+		&[disabled] { opacity: 0.6; }
+	}
+}
+
+.stats-card {
+	.stats-title {
+		display: flex;
+		align-items: center;
+		gap: 10rpx;
+		font-size: 30rpx;
+		font-weight: bold;
+		color: #8b5cf6;
+		margin-bottom: 16rpx;
+	}
+	.user-status {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 24rpx;
+		padding: 16rpx 20rpx;
+		background: #f5f3ff;
+		border-radius: 12rpx;
+		margin-bottom: 20rpx;
+		.us-item {
+			font-size: 26rpx;
+			color: #374151;
+			&.danger { color: #ef4444; font-weight: 600; }
+		}
+	}
+	.stats-list {
+		.stats-row {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			padding: 18rpx 8rpx;
+			border-bottom: 1rpx solid #f0f0f0;
+			&:last-child { border-bottom: none; }
+			.stats-name {
+				font-size: 26rpx;
+				color: #6b7280;
+			}
+			.stats-num {
+				font-size: 28rpx;
+				font-weight: 600;
+				color: #ef4444;
+				&.zero { color: #c0c4cc; font-weight: 400; }
+			}
+		}
 	}
 }
 
