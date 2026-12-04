@@ -72,6 +72,9 @@
 				<view class="info-item" @click="goToConcertAdmin">
 					<view class="info-text">演唱会/音乐节/见面会</view>
 				</view>
+				<view class="info-item" v-if="isSuperAdminFlag" @click="goToUserCancel">
+					<view class="info-text info-text-danger">用户注销管理</view>
+				</view>
 				<view class="info-item" @click="showAbout">
 					<view class="info-text">关于我们</view>
 				</view>
@@ -99,7 +102,7 @@
 </template>
 
 <script>
-	import { hasConcertPermission, backToLoginRedirect } from '@/common/js/permission.js'
+	import { hasConcertPermission, backToLoginRedirect, isSuperAdmin } from '@/common/js/permission.js'
 	
 	export default {
 		data() {
@@ -116,6 +119,7 @@
 				todoCount: 0,
 				joinDays: 0, // 入坑天数
 				canManageConcert: false, // 是否有演唱会管理权限
+				isSuperAdminFlag: false, // 是否超级管理员（控制用户注销入口）
 				agreed: false, // 是否已勾选同意隐私说明
 				agreeShake: false, // 未勾选时点击登录的抖动提示
 				showProvincePopup: false, // 省份选择弹窗
@@ -146,6 +150,8 @@
 				this.userInfo = JSON.parse(userInfo)
 				// 检查演唱会管理权限
 				this.canManageConcert = hasConcertPermission(this.userInfo, 'manage')
+				// 检查是否超级管理员
+				this.isSuperAdminFlag = isSuperAdmin(this.userInfo)
 				if (this.userInfo._id) {
 					this.getUserStats()
 				}
@@ -501,6 +507,11 @@
 					url: '/pages/concert/admin'
 				})
 			},
+			goToUserCancel() {
+				uni.navigateTo({
+					url: '/pages/profile/user-cancel'
+				})
+			},
 			goToSuggestion() {
 				uni.navigateTo({
 					url: '/pages/myTodo/suggestion'
@@ -845,6 +856,10 @@
 			flex: 1;
 			font-size: 28rpx;
 			color: #666;
+		}
+		
+		.info-text-danger {
+			color: #ef4444;
 		}
 		
 		.info-arrow {

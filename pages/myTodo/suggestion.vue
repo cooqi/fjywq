@@ -59,7 +59,18 @@
 
 		<!-- ================= 管理员视图 ================= -->
 		<template v-if="isAdmin">
-			<view class="admin-section">
+			<!-- 工作台 / 历史记录 切换 -->
+			<view class="admin-tabs">
+				<view class="admin-tab" :class="{ active: adminTab === 'pending' }" @click="switchAdminTab('pending')">
+					<text>待处理</text>
+				</view>
+				<view class="admin-tab" :class="{ active: adminTab === 'history' }" @click="switchAdminTab('history')">
+					<text>历史记录</text>
+				</view>
+			</view>
+
+			<!-- 待处理工作台 -->
+			<view class="admin-section" v-if="adminTab === 'pending'">
 				<view class="section-title admin-title">
 					<uni-icons type="gear" size="22" color="#ef4444"></uni-icons>
 					<text>管理员工作台 (待处理反馈)</text>
@@ -73,6 +84,10 @@
 						<view class="user-question">
 							<view class="q-header">
 								<text class="q-time">{{ formatTime(item.createTime) }}</text>
+								<view class="copy-id-btn" v-if="item.userId" @click="copyUserId(item)">
+									<uni-icons type="paperclip" size="14" color="#8b5cf6"></uni-icons>
+									<text>复制ID</text>
+								</view>
 							</view>
 							<text class="q-content">{{ item.content }}</text>
 						</view>
@@ -120,13 +135,59 @@
 					<text>太棒了，暂无待处理的反馈！</text>
 				</view>
 			</view>
+
+			<!-- 历史记录 -->
+			<view class="admin-section" v-else>
+				<view class="section-title admin-title">
+					<uni-icons type="calendar" size="22" color="#ef4444"></uni-icons>
+					<text>历史记录</text>
+				</view>
+
+				<view v-if="historyLoading && historyList.length === 0" class="loading"><text>加载中...</text></view>
+
+				<view v-else-if="historyList.length > 0" class="admin-list">
+					<view v-for="item in historyList" :key="item._id" class="admin-card">
+						<view class="user-question">
+							<view class="q-header">
+								<text class="q-time">{{ formatTime(item.createTime) }}</text>
+								<view class="copy-id-btn" v-if="item.userId" @click="copyUserId(item)">
+									<uni-icons type="paperclip" size="14" color="#8b5cf6"></uni-icons>
+									<text>复制ID</text>
+								</view>
+							</view>
+							<text class="q-content">{{ item.content }}</text>
+						</view>
+
+						<view class="history-answer">
+							<view class="h-meta">
+								<text class="h-status-label">处理状态：</text>
+								<text class="h-status" :style="{ color: statusColor(item.status) }">{{ statusLabel(item.status) }}</text>
+								<text class="h-time" v-if="item.replyTime">回复于 {{ formatTime(item.replyTime) }}</text>
+							</view>
+							<view class="answer-label">管理员回复：</view>
+							<rich-text class="answer-text" :nodes="item.answer || '（无回复）'"></rich-text>
+						</view>
+					</view>
+
+					<view class="load-more">
+						<text v-if="historyLoading">加载中...</text>
+						<text v-else-if="historyHasMore">上拉加载更多</text>
+						<text v-else>— 没有更多了 —</text>
+					</view>
+				</view>
+
+				<view v-else class="empty-reply">
+					<uni-icons type="info" size="40" color="#9ca3af"></uni-icons>
+					<text>暂无历史记录</text>
+				</view>
+			</view>
 		</template>
 
 	</view>
 </template>
 
 <script>
-	import { hasSuggestionPermission } from '@/common/js/permission.js'
+	import { isSuperAdmin } from '@/common/js/permission.js'
 	
 	export default {
 		data() {
@@ -136,6 +197,12 @@
 				loading: false,
 				userInfo: {},
 				isAdmin: false,
+				adminTab: 'pending',
+				historyList: [],
+				historyPage: 0,
+				historyPageSize: 10,
+				historyLoading: false,
+				historyHasMore: true,
 				statusOptions: [
 					{ value: 'todo', label: '后续处理', color: '#f59e0b' },
 					{ value: 'rejected', label: '拒绝', color: '#ef4444' },
@@ -147,7 +214,17 @@
 			this.checkLoginAndGetList()
 		},
 		onPullDownRefresh() {
-			this.getReplyList()
+			if (this.isAdmin && this.adminTab === 'history') {
+				this.loadHistory(true)
+			} else {
+				this.getReplyList()
+			}
+		},
+		onReachBottom() {
+			// 仅管理员的历史记录 tab 需要上拉加载
+			if (this.isAdmin && this.adminTab === 'history') {
+				this.loadHistory(false)
+			}
 		},
 		methods: {
 			checkLoginAndGetList() {
@@ -158,8 +235,8 @@
 					this.userInfo = typeof userInfoStr === 'string' ? JSON.parse(userInfoStr) : userInfoStr
 					if (!this.userInfo._id) throw new Error('用户ID无效')
 									
-					// 判断是否有管理员权限
-					this.isAdmin = hasSuggestionPermission(this.userInfo, 'reply')
+					// 仅超级管理员可进入工作台
+					this.isAdmin = isSuperAdmin(this.userInfo)
 					this.getReplyList()
 				} catch (e) {
 					uni.showModal({
@@ -231,6 +308,73 @@
 				})
 			},
 			
+			// 管理员：切换工作台/历史记录 tab
+			switchAdminTab(tab) {
+				if (this.adminTab === tab) return
+				this.adminTab = tab
+				if (tab === 'history' && this.historyList.length === 0) {
+					this.loadHistory(true)
+				}
+			},
+			
+			// 管理员：加载历史记录（分页）
+			loadHistory(reset) {
+				if (this.historyLoading) return
+				if (!reset && !this.historyHasMore) return
+				if (reset) {
+					this.historyPage = 0
+					this.historyList = []
+					this.historyHasMore = true
+				}
+				this.historyLoading = true
+				uniCloud.callFunction({
+					name: 'suggestion',
+					data: {
+						type: 'getHistory',
+						userId: this.userInfo._id,
+						userInfo: this.userInfo,
+						page: this.historyPage,
+						pageSize: this.historyPageSize
+					}
+				}).then((res) => {
+					uni.stopPullDownRefresh()
+					if (res.result.code === 200) {
+						const list = res.result.data || []
+						this.historyList = this.historyList.concat(list)
+						this.historyHasMore = !!res.result.hasMore
+						if (list.length > 0) this.historyPage++
+					} else {
+						uni.showToast({ title: res.result.message || '查询失败', icon: 'none' })
+					}
+				}).catch(() => {
+					uni.stopPullDownRefresh()
+					uni.showToast({ title: '网络异常', icon: 'none' })
+				}).finally(() => {
+					this.historyLoading = false
+				})
+			},
+			
+			// 状态文案/颜色
+			statusLabel(status) {
+				const opt = this.statusOptions.find(o => o.value === status)
+				return opt ? opt.label : (status || '已处理')
+			},
+			statusColor(status) {
+				const opt = this.statusOptions.find(o => o.value === status)
+				return opt ? opt.color : '#6b7280'
+			},
+			
+			// 管理员：复制留言用户的 userId
+			copyUserId(item) {
+				if (!item.userId) return uni.showToast({ title: '无用户ID', icon: 'none' })
+				uni.setClipboardData({
+					data: item.userId,
+					success: () => {
+						uni.showToast({ title: '已复制用户ID', icon: 'success' })
+					}
+				})
+			},
+			
 			// 管理员：选择状态
 			selectStatus(item, status) {
 				item.currentStatus = status
@@ -257,6 +401,10 @@
 					uni.hideLoading()
 					if (res.result.code === 200) {
 						uni.showToast({ title: '处理成功', icon: 'success' })
+						// 处理完成后失效历史缓存，下次切回历史 tab 自动重拉
+						this.historyList = []
+						this.historyPage = 0
+						this.historyHasMore = true
 						// 延迟刷新，让该卡片从列表中移除
 						setTimeout(() => this.getReplyList(), 500)
 					} else {
@@ -393,6 +541,34 @@
 }
 
 /* ================= 管理员工作台样式 ================= */
+.admin-tabs {
+	display: flex;
+	gap: 16rpx;
+	background: rgba(255, 255, 255, 0.9);
+	border-radius: 44rpx;
+	padding: 8rpx;
+	margin-bottom: 24rpx;
+	box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.06);
+	
+	.admin-tab {
+		flex: 1;
+		text-align: center;
+		padding: 18rpx 0;
+		border-radius: 36rpx;
+		font-size: 28rpx;
+		color: #6b7280;
+		transition: all 0.2s;
+		
+		&.active {
+			background: linear-gradient(135deg, #ef4444 0%, #f87171 100%);
+			color: #fff;
+			font-weight: 600;
+			box-shadow: 0 4rpx 12rpx rgba(239, 68, 68, 0.3);
+		}
+	}
+}
+
+/* ================= 管理员工作台样式 ================= */
 .admin-section {
 	.admin-list {
 		.admin-card {
@@ -409,8 +585,24 @@
 				.q-header {
 					display: flex;
 					justify-content: space-between;
+					align-items: center;
 					margin-bottom: 12rpx;
 					.q-time { font-size: 24rpx; color: #999; }
+					.copy-id-btn {
+						display: flex;
+						align-items: center;
+						gap: 6rpx;
+						font-size: 22rpx;
+						color: #8b5cf6;
+						padding: 6rpx 16rpx;
+						border: 2rpx solid #ddd6fe;
+						border-radius: 24rpx;
+						background: #f5f3ff;
+						&:active {
+							transform: scale(0.92);
+							opacity: 0.8;
+						}
+					}
 				}
 				.q-content {
 					font-size: 30rpx;
@@ -473,6 +665,37 @@
 				box-shadow: 0 6rpx 16rpx rgba(239, 68, 68, 0.3);
 				&::after { border: none; }
 			}
+			
+			/* 历史记录卡片 */
+			.history-answer {
+				border-top: 1rpx dashed #e5e7eb;
+				padding-top: 16rpx;
+				margin-bottom: 0;
+				.h-meta {
+					display: flex;
+					align-items: center;
+					flex-wrap: wrap;
+					gap: 16rpx;
+					margin-bottom: 12rpx;
+					.h-status-label { font-size: 24rpx; color: #6b7280; }
+					.h-status { font-size: 26rpx; font-weight: 600; }
+					.h-time { font-size: 22rpx; color: #9ca3af; }
+				}
+				.answer-label {
+					font-size: 26rpx; color: #666; margin-bottom: 8rpx; font-weight: 600;
+				}
+				.answer-text {
+					display: block; font-size: 28rpx; color: #d84315; line-height: 1.6;
+					background: rgba(255, 249, 240, 0.9); padding: 16rpx 20rpx; border-radius: 8rpx;
+				}
+			}
+		}
+		
+		.load-more {
+			text-align: center;
+			padding: 24rpx 0;
+			font-size: 24rpx;
+			color: #9ca3af;
 		}
 	}
 }

@@ -18,6 +18,13 @@ function isAdmin(userInfo) {
 	return userInfo.role === ROLES.SUPER_ADMIN || userInfo.role === ROLES.ADMIN
 }
 
+/**
+ * 检查是否超级管理员
+ */
+function isSuperAdmin(userInfo) {
+	return !!userInfo && userInfo.role === ROLES.SUPER_ADMIN
+}
+
 exports.main = async (event, context) => {
 	const { type, userId, content, id, answer, status, userInfo } = event
 	
@@ -81,6 +88,36 @@ exports.main = async (event, context) => {
 			return { code: 200, message: '处理成功' }
 		} catch (err) {
 			return { code: 500, message: `回复失败：${err.message}` }
+		}
+	}
+	
+	// ================= 4. 历史记录（仅超级管理员，分页） =================
+	else if (type === 'getHistory') {
+		if (!isSuperAdmin(userInfo)) return { code: 403, message: '无权操作' }
+		
+		try {
+			const page = Math.max(Number(event.page) || 0, 0)
+			const pageSize = Math.min(Math.max(Number(event.pageSize) || 10, 1), 50)
+			
+			// 历史 = 已处理（status 存在且不为 'todo'），与待处理列表互补
+			const where = {
+				status: dbCmd.exists(true).and(dbCmd.neq('todo'))
+			}
+			
+			const countRes = await collection.where(where).count()
+			const total = countRes.total || 0
+			const res = await collection
+				.where(where)
+				.orderBy('createTime', 'desc')
+				.skip(page * pageSize)
+				.limit(pageSize)
+				.get()
+			
+			const data = res.data || []
+			const hasMore = (page + 1) * pageSize < total
+			return { code: 200, data, hasMore, total, page, pageSize }
+		} catch (err) {
+			return { code: 500, message: `查询失败：${err.message}` }
 		}
 	}
 	

@@ -389,6 +389,14 @@
 		}
 	},
 	{
+		"path": "pages/profile/user-cancel",
+		"style": {
+			"navigationBarTitleText": "用户注销管理",
+			"enablePullDownRefresh": false,
+			"navigationBarBackgroundColor": "#cff8f5"
+		}
+	},
+	{
 		"path": "pages/concert/admin",
 		"style": {
 			"navigationBarTitleText": "演唱会/音乐节管理",
